@@ -98,6 +98,28 @@ details summary { cursor: pointer; padding: 3px 0; }
 #tip .m { opacity: .7; }
 #toast { left: 50%; top: 14px; transform: translateX(-50%); background: var(--ink); color: var(--surface);
   padding: 6px 12px; border-radius: 6px; display: none; z-index: 6; }
+#feed { position: absolute; left: 12px; top: 12px; width: 300px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.06); font-size: 12px; display: none; overflow: hidden; }
+body.live #feed { display: block; }
+#feed.min ul { display: none; }
+#feed .hd { cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-weight: 600; }
+#feed .hd .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+#feed.on .hd .dot { background: #0aac23; box-shadow: 0 0 0 0 rgba(10,172,35,.6); animation: beat 1.6s infinite; }
+@keyframes beat { 0% { box-shadow: 0 0 0 0 rgba(10,172,35,.55); } 70% { box-shadow: 0 0 0 7px rgba(10,172,35,0); } 100% { box-shadow: 0 0 0 0 rgba(10,172,35,0); } }
+#feed .hd .st { margin-left: auto; font-weight: 400; color: var(--muted); }
+#feed ul { list-style: none; margin: 0; padding: 4px 0; max-height: 230px; overflow: auto; }
+#feed li { padding: 3px 10px; display: grid; grid-template-columns: 16px 1fr auto; gap: 6px; cursor: pointer; }
+#feed li:hover { background: var(--chip); }
+#feed li.new { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } to { background: transparent; } }
+#feed li b { font-weight: 600; }
+#feed li .w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#feed li .ago { color: var(--muted); font-size: 11px; }
+#feed .empty { display: block; padding: 6px 10px; color: var(--muted); cursor: default; }
+#feed { width: min(300px, 70%); }
+#followBtn { display: none; }
+body.live #followBtn { display: inline-block; }
+#followBtn.on { border-color: var(--accent); color: var(--accent); }
 #zoom { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 4px; }
 #zoom button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1; }
 /* focus view */
@@ -159,6 +181,7 @@ details summary { cursor: pointer; padding: 3px 0; }
   <button class="only-focus" id="back" title="Previous focus">← Back</button>
   <span class="spacer"></span>
   <span class="hint"><kbd>/</kbd> search · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> modes · <kbd>Esc</kbd> clear</span>
+  <button id="followBtn" class="on" title="Camera follows Claude (f)">◎ Follow</button>
   <button id="theme" title="Light / dark (t)">◐</button>
   <datalist id="names"></datalist>
 </header>
@@ -167,6 +190,7 @@ details summary { cursor: pointer; padding: 3px 0; }
     <canvas id="map"></canvas>
     <div id="focusWrap"><svg id="fsvg"></svg></div>
     <div id="zoom" class="only-map-like"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button><button id="zfit" title="Fit">⤢</button></div>
+    <div id="feed"><div class="hd"><span class="dot"></span>Claude activity<span class="st" id="liveSt">connecting…</span></div><ul id="feedList"><li class="empty">Waiting for activity…</li></ul></div>
     <div id="legend"></div>
     <canvas id="mini"></canvas>
     <div id="tip"></div>
@@ -183,7 +207,7 @@ const isTestFile = f => /(^|\/)tests?\//.test(f) || /(^|\/)(test_[^/]*|[^/]*_tes
 const N = D.nodes.map((n, i) => {
   const name = n[0], dot = name.lastIndexOf(".");
   return {i, name, kind: n[1], file: n[2], line: n[3], sig: n[4], route: n[5], test: !!n[6], module: n[7],
-    blast: n[8], tests: n[9], callers: n[10], fn: name.slice(dot + 1), owner: dot > 0 ? name.slice(0, dot) : "",
+    blast: n[8], tests: n[9], callers: n[10], end: n[11] || n[3], fn: name.slice(dot + 1), owner: dot > 0 ? name.slice(0, dot) : "",
     tf: isTestFile(n[2])};
 });
 const E = D.edges.map(e => ({s: e[0], d: e[1], kind: e[2], how: e[3], line: e[4]}));
@@ -482,6 +506,8 @@ function draw(now) {
     ctx.globalAlpha = 1;
   }
 
+  drawLive(now, fnLevel, on);
+
   // path overlay: marching dashes
   if (P) {
     const t = (now || 0) / 40;
@@ -524,6 +550,7 @@ function draw(now) {
     for (const m of order) {
       const [sx, sy] = S(m.x, m.y), rpx = m.r * k;
       if (rpx < 9 && m.i !== hotMod) continue;
+      if (P && !m.members.some(x => pathNodes.has(x))) continue;
       if (sx < -80 || sx > W + 80 || sy < -20 || sy > H + 20) continue;
       const w = ctx.measureText(m.label).width + 6, box = {x0: sx - w / 2, x1: sx + w / 2, y0: sy + rpx + 2, y1: sy + rpx + 16};
       if (m.i !== hotMod && placed.some(b => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
@@ -590,7 +617,7 @@ function loop(now) {
       view.tx = fly.from.tx + (fly.to.tx - fly.from.tx) * e; view.ty = fly.from.ty + (fly.to.ty - fly.from.ty) * e;
       if (t >= 1) fly = null; dirty = true;
     }
-    if (dirty || state.path) { draw(now); dirty = false; }
+    if (dirty || state.path || liveBusy(now)) { draw(now); dirty = false; }
   }
   requestAnimationFrame(loop);
 }
@@ -615,7 +642,7 @@ cv.addEventListener("pointermove", e => {
   const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
   if (drag) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("drag"); userMoved = true; fly = null; }
+    if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("drag"); userMoved = true; fly = null; setFollow(false); }
     if (drag.moved) { view.tx = drag.tx + dx; view.ty = drag.ty + dy; dirty = true; $("tip").style.display = "none"; return; }
   }
   const h = hit(sx, sy);
@@ -911,10 +938,6 @@ function runPath() {
   userMoved = true;
   const pts = [P[0].s, ...P.map(e => e.d)].map(x => ({...npos(N[x]), r: 20}));
   fitTo(pts, 6, true, 70);
-  if (fly && fly.to.k < FN_K * 1.2) {            // always show a path at function level
-    const b = bounds(pts), k = FN_K * 1.2;
-    fly.to = {k, tx: W / 2 - (b.x0 + b.x1) / 2 * k, ty: (H - 40) / 2 - (b.y0 + b.y1) / 2 * k};
-  }
   side(); dirty = true;
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -963,17 +986,217 @@ document.addEventListener("keydown", e => {
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); $("search").focus(); }
   else if (e.key === "1") setMode("map"); else if (e.key === "2") setMode("focus"); else if (e.key === "3") setMode("path");
-  else if (e.key === "t") $("theme").click();
+  else if (e.key === "t") $("theme").click(); else if (e.key === "f" && D.live) setFollow(!live.follow);
   else if (e.key === "+" || e.key === "=") $("zin").click(); else if (e.key === "-") $("zout").click(); else if (e.key === "0") $("zfit").click();
 });
 new ResizeObserver(() => { resize(); if (!userMoved && alpha === 0) fitTo(visMods(), 1.2); }).observe($("stage"));
 
+// ------------------------------------------------------------------ live: what Claude is doing
+const live = {follow: true, cursor: null, trail: [], fx: [], feed: [], visited: new Set(), edited: new Set(), hl: new Set(), connected: false};
+const LIVE_PULSE = 1600;
+function liveBusy(now) {
+  if (!D.live) return false;
+  live.fx = live.fx.filter(f => now - f.t0 < LIVE_PULSE);
+  const c = live.cursor;
+  return live.fx.length > 0 || (c && Math.hypot(c.x - c.gx, c.y - c.gy) > 0.3) || live.edited.size > 0;
+}
+function setFollow(v) { live.follow = v; $("followBtn").classList.toggle("on", v); $("followBtn").textContent = v ? "◎ Follow" : "○ Follow"; }
+function nodeAt(file, line) {
+  const mi = modOf.get(file); if (mi == null) return null;
+  let best = null;
+  for (const k of mods[mi].members) { const n = N[k]; if (n.line <= line && line <= n.end && (!best || n.line >= N[best].line)) best = k; }
+  return best;
+}
+function resolveTarget(ev) {
+  if (ev.type === "tool" && ev.file) {
+    const mi = modOf.get(ev.file); if (mi == null) return null;
+    const line = ev.line || (ev.lines && ev.lines[0]);
+    const k = line ? nodeAt(ev.file, line) : null;
+    return {mod: mi, node: k};
+  }
+  if (ev.type === "query") {
+    const t = (ev.targets || []).map(n => n && byName.get(n)).filter(Boolean)[0];
+    if (t && t.node != null) return {mod: N[t.node].m, node: t.node};
+  }
+  return null;
+}
+function targetPos(t) {
+  if (t.node != null) return npos(N[t.node]);
+  const m = mods[t.mod]; return {x: m.x, y: m.y};
+}
+function verb(ev) {
+  if (ev.type === "query") return ["?", "Asked", `codegraph ${ev.cmd} ${(ev.args || []).join(" → ")}`];
+  const f = ev.file ? ev.file.split("/").slice(-2).join("/") : "";
+  switch (ev.tool) {
+    case "Read": return ["◉", "Read", f + (ev.line ? ":" + ev.line : "")];
+    case "Edit": case "MultiEdit": return ["✎", "Edited", f + (ev.line ? ":" + ev.line : "")];
+    case "Write": return ["✎", "Wrote", f];
+    case "Grep": case "Glob": return ["⌕", "Searched", ev.pattern || ""];
+    case "Bash": return ["$", "Ran", ev.command || ""];
+    default: return ["·", ev.tool || ev.type, f];
+  }
+}
+function applyEvent(ev, animate) {
+  const t = resolveTarget(ev), now = performance.now();
+  live.feed.unshift({ev, t, at: (ev.t || Date.now() / 1000) * 1000});
+  live.feed = live.feed.slice(0, 40);
+  if (t) {
+    const m = mods[t.mod];
+    if (m.tf && !state.mapTests) { state.mapTests = true; $("mapTests").checked = true; alpha = Math.max(alpha, 0.3); legend(); }
+    live.visited.add(t.mod);
+    const isEdit = ev.type === "tool" && /Edit|Write/.test(ev.tool);
+    if (isEdit) {
+      const lines = ev.lines || (ev.line ? [ev.line] : []);
+      const ks = lines.map(l => nodeAt(ev.file, l)).filter(k => k != null);
+      if (ks.length) ks.forEach(k => live.edited.add(k)); else live.edited.add("m" + t.mod);
+    }
+    const p = targetPos(t);
+    live.trail.push({mod: t.mod, node: t.node}); live.trail = live.trail.slice(-14);
+    if (!live.cursor || !animate) live.cursor = {x: p.x, y: p.y, gx: p.x, gy: p.y, t};
+    else Object.assign(live.cursor, {gx: p.x, gy: p.y, t});
+    if (animate) live.fx.push({t, kind: isEdit ? "edit" : ev.type === "query" ? "query" : "read", t0: now});
+  }
+  live.framed = false;
+  if (ev.type === "query") applyQuery(ev, t, animate);
+  if (animate && t && live.follow && state.mode !== "focus" && !live.framed) followTo(t);
+  if (animate) { renderFeed(true); dirty = true; }
+}
+function applyQuery(ev, t, animate) {
+  const ks = ev.refs ? WITH_REFS : CALLS, tg = (ev.targets || []).map(n => n && byName.get(n));
+  live.hl = new Set();
+  if (ev.cmd === "trace" && tg[0] && tg[1] && tg[0].node != null && tg[1].node != null) {
+    const P = findPath(tg[0].node, tg[1].node, ks, ev.depth || 16);
+    if (P && animate) {
+      state.path = P; if (state.mode === "path") side();
+      if (live.follow && state.mode !== "focus") {
+        const pts = [P[0].s, ...P.map(e => e.d)].map(x => ({...npos(N[x]), r: 20}));
+        const b = bounds(pts), k = Math.min(6, (W - 120) / Math.max(b.x1 - b.x0, 1), (H - 160) / Math.max(b.y1 - b.y0, 1));
+        flyTo({k, tx: W / 2 - (b.x0 + b.x1) / 2 * k, ty: (H - 40) / 2 - (b.y0 + b.y1) / 2 * k});
+        live.framed = true;
+      }
+    }
+    return;
+  }
+  if (!t || t.node == null) return;
+  const k = t.node;
+  if (ev.cmd === "callers") inc[k].filter(e => ks.includes(e.kind)).forEach(e => live.hl.add(e.s));
+  else if (ev.cmd === "callees") out[k].filter(e => ks.includes(e.kind)).forEach(e => live.hl.add(e.d));
+  else if (ev.cmd === "impact" || ev.cmd === "tests-for") {
+    const r = walk(k, -1, ev.depth || (ev.cmd === "impact" ? 4 : 6), ks, false);
+    for (const x of r.keys()) if (x !== k && (ev.cmd === "impact" ? !N[x].tf : N[x].test)) live.hl.add(x);
+    if (ev.cmd === "tests-for" && [...live.hl].some(x => N[x].tf) && !state.mapTests) { state.mapTests = true; $("mapTests").checked = true; alpha = Math.max(alpha, 0.3); }
+  }
+  if (animate && state.path && ev.cmd !== "trace") state.path = null;
+}
+function followTo(t) {
+  const p = targetPos(t), k = view.k;
+  if (k < FN_K) { const nk = 2.4; flyTo({k: nk, tx: W / 2 - p.x * nk, ty: (H - 40) / 2 - p.y * nk}); return; }
+  const sx = p.x * k + view.tx, sy = p.y * k + view.ty, mx = W * 0.2, my = H * 0.2;
+  if (sx < mx || sx > W - mx || sy < my || sy > H - my) flyTo({k, tx: W / 2 - p.x * k, ty: (H - 40) / 2 - p.y * k});
+}
+function renderFeed(fresh) {
+  const L = $("feedList");
+  if (!live.feed.length) { L.innerHTML = `<li class="empty">Waiting for activity…</li>`; return; }
+  const nowMs = Date.now();
+  L.innerHTML = live.feed.slice(0, 12).map((f, j) => {
+    const [ic, v, what] = verb(f.ev), s = Math.max(0, Math.round((nowMs - f.at) / 1000));
+    const ago = s < 60 ? s + "s" : s < 3600 ? Math.round(s / 60) + "m" : Math.round(s / 3600) + "h";
+    return `<li class="${fresh && j === 0 ? "new" : ""}" data-feed="${j}" title="${esc(what)}"><span>${ic}</span><span class="w"><b>${v}</b> ${esc(what)}</span><span class="ago">${ago}</span></li>`;
+  }).join("");
+}
+$("feedList").addEventListener("click", e => {
+  const li = e.target.closest("[data-feed]"); if (!li) return;
+  const f = live.feed[+li.dataset.feed]; if (!f || !f.t) return;
+  if (state.mode === "focus") setMode("map");
+  if (f.t.node != null) { pick(f.t.node); showOnMap(f.t.node); } else { const m = mods[f.t.mod]; state.selMod = m.i; userMoved = true; fitTo([{x: m.x, y: m.y, r: m.r * 1.2}], 10, true); side(); }
+});
+function ring(x, y, r, color, width, a) { ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); }
+function drawLive(now, fnLevel, on) {
+  if (!D.live) return;
+  const k = view.k;
+  for (const mi of live.visited) { const m = mods[mi]; if (on.has(mi)) ring(m.x, m.y, m.r + 3 / k, C.accent, 1.5 / k, 0.45); }
+  for (const x of live.hl) { const n = N[x]; if (!on.has(n.m)) continue;
+    if (fnLevel) { const p = npos(n); ring(p.x, p.y, dotR() + 3 / k, C.ink, 1.6 / k, 0.9); }
+    else { const m = mods[n.m]; ring(m.x, m.y, m.r + 6 / k, C.ink, 1.2 / k, 0.35); } }
+  const blink = 0.55 + 0.45 * Math.sin(now / 260);
+  for (const x of live.edited) {
+    if (typeof x === "string") { const m = mods[+x.slice(1)]; ring(m.x, m.y, m.r + 2 / k, C.path, 3 / k, blink); continue; }
+    const n = N[x]; if (!on.has(n.m)) continue;
+    if (fnLevel) { const p = npos(n); ring(p.x, p.y, dotR() + 4 / k, C.path, 2.5 / k, blink); }
+    else { const m = mods[n.m]; ring(m.x, m.y, m.r + 2 / k, C.path, 3 / k, blink); }
+  }
+  // trail
+  const pts = live.trail.filter(t => on.has(t.mod)).map(targetPos);
+  if (pts.length > 1) {
+    ctx.setLineDash([4 / k, 5 / k]); ctx.lineWidth = 1.6 / k; ctx.strokeStyle = C.accent;
+    for (let j = 1; j < pts.length; j++) { ctx.globalAlpha = 0.12 + 0.6 * j / pts.length;
+      ctx.beginPath(); ctx.moveTo(pts[j - 1].x, pts[j - 1].y); ctx.lineTo(pts[j].x, pts[j].y); ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+  // pulses
+  for (const f of live.fx) {
+    const a = (now - f.t0) / LIVE_PULSE, p = targetPos(f.t), col = f.kind === "edit" ? C.path : f.kind === "query" ? C.ink : C.accent;
+    for (const off of [0, 0.3]) { const b = a - off; if (b < 0 || b > 1) continue;
+      ring(p.x, p.y, (6 + 46 * b) / k, col, 2.5 / k, (1 - b) * 0.9); }
+  }
+  // cursor glides toward its goal
+  const c = live.cursor;
+  if (c) {
+    c.x += (c.gx - c.x) * 0.14; c.y += (c.gy - c.y) * 0.14;
+    ctx.globalAlpha = 1; ctx.save(); ctx.shadowColor = C.accent; ctx.shadowBlur = 18;
+    ctx.beginPath(); ctx.arc(c.x, c.y, 6.5 / k, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill(); ctx.restore();
+    ctx.beginPath(); ctx.arc(c.x, c.y, 2.6 / k, 0, Math.PI * 2); ctx.fillStyle = C.surface; ctx.fill();
+    ctx.font = `600 ${11 / k}px system-ui, sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    const tx = c.x + 10 / k, ty = c.y - 10 / k;
+    ctx.lineWidth = 3 / k; ctx.strokeStyle = C.surface; ctx.strokeText("Claude", tx, ty); ctx.fillStyle = C.accent; ctx.fillText("Claude", tx, ty);
+  }
+  ctx.globalAlpha = 1;
+}
+function saveForReload() {
+  try {
+    sessionStorage.setItem("codegraph-live", JSON.stringify({view, mode: state.mode, color: state.color, mapTests: state.mapTests,
+      follow: live.follow, pos: Object.fromEntries(mods.map(m => [m.file, [m.x, m.y]]))}));
+  } catch (e) {}
+}
+function restoreAfterReload() {
+  let s = null; try { s = JSON.parse(sessionStorage.getItem("codegraph-live") || "null"); sessionStorage.removeItem("codegraph-live"); } catch (e) {}
+  if (!s) return false;
+  let known = 0;
+  for (const m of mods) { const p = s.pos[m.file]; if (p) { m.x = p[0]; m.y = p[1]; known++; } }
+  Object.assign(view, s.view); userMoved = true;
+  state.color = s.color; $("color").value = s.color; state.mapTests = s.mapTests; $("mapTests").checked = s.mapTests;
+  setFollow(s.follow); state.mode = s.mode === "focus" ? "map" : s.mode;
+  alpha = known === mods.length ? 0 : 0.2;
+  return true;
+}
+function connectLive() {
+  document.body.classList.add("live");
+  const es = new EventSource("events");
+  let first = true;
+  es.onopen = () => { live.connected = true; $("feed").classList.add("on"); $("liveSt").textContent = "live"; };
+  es.onerror = () => { live.connected = false; $("feed").classList.remove("on"); $("liveSt").textContent = "reconnecting…"; };
+  es.onmessage = msg => {
+    const ev = JSON.parse(msg.data);
+    if (ev.type === "hello") {
+      if (first) { (ev.history || []).forEach(h => applyEvent(h, false)); renderFeed(false); dirty = true; first = false; }
+      return;
+    }
+    if (ev.type === "reload") { saveForReload(); location.reload(); return; }
+    applyEvent(ev, true);
+  };
+  setInterval(() => renderFeed(false), 5000);
+}
+document.querySelector("#feed .hd").onclick = () => $("feed").classList.toggle("min");
+$("followBtn").onclick = () => { setFollow(!live.follow); if (live.follow && live.cursor && live.cursor.t) followTo(live.cursor.t); };
+
 // ------------------------------------------------------------------ start
 $("project").textContent = D.project;
 seedLayout();
+const restored = D.live && restoreAfterReload();
 // settle most of the layout before the first frame, then let it breathe in
-alpha = 1; for (let i = 0; i < 160; i++) tick(); alpha = Math.max(alpha, 0.25);
+if (!restored) { alpha = 1; for (let i = 0; i < 160; i++) tick(); alpha = Math.max(alpha, 0.25); }
 setMode(state.mode);
+if (D.live) connectLive();
 if (state.mode !== "focus" && D.focus != null) { state.sel = D.focus; }
 requestAnimationFrame(loop);
 </script>

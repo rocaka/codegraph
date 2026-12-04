@@ -227,8 +227,8 @@ def test_map_embeds_metrics_and_opens_on_the_map(tmp_path, capsys):
     assert data["mode"] == "map" and data["focus"] is None
     by = {n[0]: n for n in data["nodes"]}
     # helper: called by run (1 production function within 4 calls), reached by test_run
-    assert by["helper"][8:] == [1, 1, 1]
-    assert by["run"][8:] == [0, 1, 1]
+    assert by["helper"][8:11] == [1, 1, 1]
+    assert by["run"][8:11] == [0, 1, 1]
 
 
 def test_page_script_parses(tmp_path):
@@ -242,3 +242,89 @@ def test_page_script_parses(tmp_path):
     js = tmp_path / "page.js"
     js.write_text(scripts[-1])
     subprocess.run([node, "--check", str(js)], check=True)
+
+
+# ------------------------------------------------------- live map
+
+import io
+import threading
+import time
+import urllib.request
+
+from codegraph import live
+
+
+def _fake_server(root: Path, port: int = 1) -> None:
+    (root / ".codegraph").mkdir(parents=True, exist_ok=True)
+    (root / ".codegraph" / "serve.json").write_text(json.dumps({"port": port, "pid": 0}))
+
+
+def test_hook_maps_tool_calls_to_events(tmp_path):
+    _write(tmp_path, FLAT)
+    _fake_server(tmp_path)
+    f = tmp_path / "mypkg/core.py"
+    base = {"cwd": str(tmp_path), "hook_event_name": "PostToolUse"}
+    root, ev = live.hook_event({**base, "tool_name": "Read", "tool_input": {"file_path": str(f), "offset": 4}})
+    assert root == tmp_path and ev == {"type": "tool", "tool": "Read", "file": "mypkg/core.py", "line": 4}
+    _, ev = live.hook_event({**base, "tool_name": "Edit",
+                             "tool_input": {"file_path": str(f), "old_string": "x", "new_string": "return helper()"}})
+    assert ev["line"] == 5
+    _, ev = live.hook_event({**base, "tool_name": "Grep", "tool_input": {"pattern": "helper"}})
+    assert ev["pattern"] == "helper"
+    # codegraph posts its own event; other tools and folders without a server are ignored
+    assert live.hook_event({**base, "tool_name": "Bash", "tool_input": {"command": "codegraph callers x"}}) is None
+    assert live.hook_event({**base, "tool_name": "TodoWrite", "tool_input": {}}) is None
+    assert live.hook_event({"cwd": "/", "tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"}}) is None
+
+
+def test_hook_is_silent_even_on_bad_input(tmp_path, capsys):
+    assert live.run_hook(io.StringIO("not json")) == 0
+    _write(tmp_path, FLAT)
+    _fake_server(tmp_path, port=1)   # nothing listens there
+    payload = {"cwd": str(tmp_path), "tool_name": "Read", "tool_input": {"file_path": str(tmp_path / "mypkg/core.py")}}
+    assert live.run_hook(io.StringIO(json.dumps(payload))) == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_hooks_install_merges_and_removes(tmp_path):
+    cfg = tmp_path / ".claude" / "settings.local.json"
+    cfg.parent.mkdir()
+    cfg.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]},
+                               "hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt"}]}]}}))
+    live.install_hooks(tmp_path)
+    live.install_hooks(tmp_path)                       # idempotent
+    got = json.loads(cfg.read_text())
+    assert got["permissions"] == {"allow": ["Bash(ls)"]}
+    cmds = [h["hooks"][0]["command"] for h in got["hooks"]["PostToolUse"]]
+    assert cmds[0] == "fmt" and sum("codegraph hook" in c for c in cmds) == 1
+    live.install_hooks(tmp_path, remove=True)
+    got = json.loads(cfg.read_text())
+    assert [h["hooks"][0]["command"] for h in got["hooks"]["PostToolUse"]] == ["fmt"]
+
+
+def test_server_streams_events_and_rejects_cross_site_posts(tmp_path):
+    _write(tmp_path, FLAT)
+    g = Graph(indexer.build(tmp_path))
+    t = threading.Thread(target=live.serve, daemon=True, kwargs=dict(
+        root=tmp_path, port=18770, load=lambda: g, render=lambda gr: view.render(gr, None, tmp_path, "map", live=True),
+        changed=lambda: False))
+    t.start()
+    for _ in range(50):
+        if (tmp_path / ".codegraph" / "serve.json").exists():
+            break
+        time.sleep(0.05)
+    port = json.loads((tmp_path / ".codegraph" / "serve.json").read_text())["port"]
+    page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+    assert '"live":true' in page
+    stream = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=5)
+    hello = json.loads(stream.readline().decode().removeprefix("data: "))
+    assert hello["type"] == "hello"
+    stream.readline()
+    assert live.post(tmp_path, {"type": "tool", "tool": "Read", "file": "mypkg/core.py"})
+    ev = json.loads(stream.readline().decode().removeprefix("data: "))
+    assert ev["file"] == "mypkg/core.py"
+    # a browser on another site can't add the custom header without a preflight
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/event", data=b"{}", method="POST")
+    with pytest.raises(urllib.error.HTTPError) as err:
+        urllib.request.urlopen(req)
+    assert err.value.code == 403

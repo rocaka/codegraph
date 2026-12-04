@@ -59,7 +59,7 @@ def _metrics(g: Graph, ids: list[str]) -> dict[str, tuple[int, int, int]]:
     return out
 
 
-def _data(g: Graph, focus: str | None, root: Path, mode: str) -> dict:
+def _data(g: Graph, focus: str | None, root: Path, mode: str, live: bool = False) -> dict:
     ids = [d for d in g.defs if g.defs[d].kind != "module" or g.inc.get(d) or g.out.get(d)]
     pos = {d: i for i, d in enumerate(ids)}
     met = _metrics(g, ids)
@@ -67,16 +67,16 @@ def _data(g: Graph, focus: str | None, root: Path, mode: str) -> dict:
     for d in ids:
         x = g.defs[d]
         nodes.append([g.short(d), x.kind, x.file, x.line, x.signature, x.route or "",
-                      1 if x.is_test else 0, x.module, *met[d]])
+                      1 if x.is_test else 0, x.module, *met[d], x.end])
     edges = [[pos[e.src], pos[e.dst], e.kind, e.how, e.line]
              for e in g.ix.edges if e.src in pos and e.dst in pos]
-    return {"root": str(root), "project": root.name, "mode": mode,
+    return {"root": str(root), "project": root.name, "mode": mode, "live": live,
             "focus": pos[focus] if focus else None, "nodes": nodes, "edges": edges,
             "depths": {"blast": BLAST_DEPTH, "tests": TEST_DEPTH}}
 
 
-def render(g: Graph, focus: str | None, root: Path, mode: str = "focus") -> str:
-    data = json.dumps(_data(g, focus, root, mode), separators=(",", ":")).replace("</", "<\\/")
+def render(g: Graph, focus: str | None, root: Path, mode: str = "focus", live: bool = False) -> str:
+    data = json.dumps(_data(g, focus, root, mode, live), separators=(",", ":")).replace("</", "<\\/")
     title = html.escape(f"codegraph: {g.short(focus) if focus else root.name}")
     page = resources.files("codegraph").joinpath("view.html").read_text(encoding="utf-8")
     return page.replace("__TITLE__", title).replace("__DATA__", data)

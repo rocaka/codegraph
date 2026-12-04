@@ -11,6 +11,8 @@
   codegraph map [--open]
   codegraph view NAME [--open]
   codegraph agent-instructions
+  codegraph serve [--open]      live map
+  codegraph hooks [--remove]    add the live-map hook for Claude Code
 
 The index lives in DIR/.codegraph/index.json and is rebuilt automatically
 when any scanned .py file is newer than it.
@@ -23,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import indexer, view
+from . import indexer, live, view
 from .query import Graph
 
 
@@ -106,6 +108,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="output file (default .codegraph/view-NAME.html)")
     p.add_argument("--open", action="store_true", help="open it in the browser")
     sub.add_parser("agent-instructions", help="print a CLAUDE.md / AGENTS.md snippet")
+    p = sub.add_parser("serve", help="serve the live map; shows queries and agent activity as they happen")
+    p.add_argument("--port", type=int, default=8770)
+    p.add_argument("--open", action="store_true", help="open it in the browser")
+    sub.add_parser("hook", help="Claude Code PostToolUse hook (reads the tool call on stdin)")
+    p = sub.add_parser("hooks", help="add the live-map hook to .claude/settings.local.json")
+    p.add_argument("--remove", action="store_true")
     p = sub.add_parser("trace")
     p.add_argument("src")
     p.add_argument("dst")
@@ -115,6 +123,19 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "agent-instructions":
         print(AGENT_SNIPPET)
         return 0
+    if a.cmd == "hook":
+        return live.run_hook()
+    if a.cmd == "hooks":
+        print(live.install_hooks(root, remove=a.remove))
+        return 0
+    if a.cmd == "serve":
+        idx, paths = _index_path(root), _paths(root, a.paths)
+        return live.serve(
+            root, a.port,
+            load=lambda: load(root, cli_paths=a.paths)[0],
+            render=lambda g: view.render(g, None, root, "map", live=True),
+            changed=lambda: _stale(root, idx, paths, list(indexer._iter_files(root, paths))),
+            open_browser=a.open)
     g, note = load(root, force=a.cmd == "build", cli_paths=a.paths)
     g.follow_refs = getattr(a, "refs", False)
     if a.cmd == "build":
@@ -134,7 +155,21 @@ def main(argv: list[str] | None = None) -> int:
     print(out)
     if note:
         print(note, file=sys.stderr)
+    _announce(g, root, a)
     return 0
+
+
+def _announce(g: Graph, root: Path, a) -> None:
+    """Tell a running `codegraph serve` what was just asked (no-op otherwise)."""
+    if a.cmd in ("build", "map", "view") or not (root / ".codegraph" / "serve.json").exists():
+        return
+    names = [getattr(a, k) for k in ("name", "src", "dst") if getattr(a, k, None)]
+    targets = []
+    for n in names:
+        hits = g.resolve(n)
+        targets.append(g.short(hits[0]) if len(hits) == 1 else None)
+    live.post(root, {"type": "query", "cmd": a.cmd, "args": names, "targets": targets,
+                     "depth": getattr(a, "depth", None), "refs": getattr(a, "refs", False)})
 
 
 def _view(g: Graph, root: Path, a) -> str:

@@ -18,7 +18,7 @@ codegraph map --open
 
 Commands: `find`, `callers [--tests]`, `callees`, `impact [--depth] [--refs]`,
 `tests-for [--depth] [--refs]`, `trace A B`, `subclasses`, `map`, `view`,
-`agent-instructions`. Every answer starts with an exact total and says when
+`serve`, `hooks`, `agent-instructions`. Every answer starts with an exact total and says when
 lines are hidden (`--limit`, default 25). Names can be bare (`parse_date`),
 qualified (`Class.method`) or `path.py:Qual.name`. Use `--root DIR` to query
 another folder.
@@ -65,6 +65,32 @@ settings change.
 view. Keys: `/` search, `1` `2` `3` modes, `t` light/dark, `+` `-` `0` zoom,
 `Esc` clear. File links open in VS Code. The data is embedded, so on a project
 of about 2,200 functions the page is about 700 KB.
+
+### Live map: watch the agent work
+
+```bash
+codegraph serve --open     # live map on http://127.0.0.1:8770/
+codegraph hooks            # once per repo: tells Claude Code to report its tool calls
+```
+
+While `serve` runs, the map updates as things happen:
+
+- A **Claude cursor** glides to each file and function the agent reads,
+  leaving a fading trail; edited functions blink; reads, edits and queries
+  send out pulses.
+- Every `codegraph` query lights up its answer: callers, callees, the tests
+  `tests-for` found, or the path from `trace`, drawn and framed on the map.
+- An **activity feed** lists the last steps; click one to jump there. The
+  camera follows the agent until you pan (press `f` or "Follow" to resume).
+- After an edit, the index rebuilds and the page reloads in place, keeping its
+  zoom and layout.
+
+`codegraph hooks` adds a PostToolUse hook to `.claude/settings.local.json`
+(personal, not committed); `codegraph hooks --remove` takes it out. The hook
+prints nothing, so it adds **no tokens** to the agent's context, and it takes
+about 70 ms per tool call. It does nothing when no server is running. The
+server listens on 127.0.0.1 only and accepts events only with a custom header,
+so other websites can't post to it.
 
 ### Using it with coding agents
 
