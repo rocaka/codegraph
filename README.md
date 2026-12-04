@@ -13,11 +13,11 @@ codegraph callers parse_date
 codegraph trace OrderService.checkout _round_total
 codegraph impact _round_total
 codegraph tests-for PaymentClient.charge
-codegraph view OrderService.checkout --open
+codegraph map --open
 ```
 
 Commands: `find`, `callers [--tests]`, `callees`, `impact [--depth] [--refs]`,
-`tests-for [--depth] [--refs]`, `trace A B`, `subclasses`, `view`,
+`tests-for [--depth] [--refs]`, `trace A B`, `subclasses`, `map`, `view`,
 `agent-instructions`. Every answer starts with an exact total and says when
 lines are hidden (`--limit`, default 25). Names can be bare (`parse_date`),
 qualified (`Class.method`) or `path.py:Qual.name`. Use `--root DIR` to query
@@ -42,12 +42,29 @@ settings change.
 
 ### Visual map
 
-`codegraph view NAME` writes `.codegraph/view-NAME.html`, a single offline
-page. It has callers on the left and callees on the right, with a depth
-picker for each, plus the tests that reach the function and a copyable pytest
-command. Calls through a Protocol, functions passed as values and name-only
-guesses are drawn differently. Click a box to see its details, click it again
-to focus on it, and search to jump to any function. File links open in VS Code.
+`codegraph map --open` writes `.codegraph/map.html`, a single offline page
+(no CDN, no server) with three modes:
+
+- **Map:** every module as a force-directed web, grouped and coloured by
+  package, with link thickness showing how many calls cross between modules.
+  Scroll to zoom: past a threshold, modules open up into their functions. Drag
+  to pan, or use the minimap. Hover to light up callers and callees; click to
+  select, double-click to open the focus view.
+- **Colour by:** package, **blast radius** (production functions that can
+  reach it within 4 calls), **test reach** (tests that reach it within 6
+  calls), or **untested code** (functions no test reaches, with a red arc
+  showing each module's untested share). The side panel opens with the
+  riskiest untested functions and the most depended-on ones.
+- **Focus:** callers on the left and callees on the right, with a depth picker
+  for each. Boxes glide to their new places when you refocus.
+- **Path:** pick two functions (or use "Path from here" / "Path to here") and
+  the shortest call chain is drawn on the map as an animated line, including
+  hops through a Protocol, with each hop's file and line in the side panel.
+
+`codegraph view NAME` writes the same page opened on one function's focus
+view. Keys: `/` search, `1` `2` `3` modes, `t` light/dark, `+` `-` `0` zoom,
+`Esc` clear. File links open in VS Code. The data is embedded, so on a project
+of about 2,200 functions the page is about 700 KB.
 
 ### Using it with coding agents
 

@@ -19,6 +19,9 @@ codegraph = "codegraph.cli:main"
 [tool.setuptools]
 packages = ["codegraph"]
 
+[tool.setuptools.package-data]
+codegraph = ["view.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

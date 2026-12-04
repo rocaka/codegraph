@@ -8,6 +8,7 @@
   codegraph tests-for NAME [--depth N]
   codegraph trace FROM TO
   codegraph subclasses NAME
+  codegraph map [--open]
   codegraph view NAME [--open]
   codegraph agent-instructions
 
@@ -97,7 +98,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--depth", type=int, default=4 if c == "impact" else 6)
         p.add_argument("--refs", action="store_true",
                        help="also walk through functions passed as values (wider, less precise)")
-    p = sub.add_parser("view", help="write an HTML call map around a function")
+    p = sub.add_parser("map", help="write the interactive project map (HTML)")
+    p.add_argument("--out", help="output file (default .codegraph/map.html)")
+    p.add_argument("--open", action="store_true", help="open it in the browser")
+    p = sub.add_parser("view", help="write the HTML page focused on one function")
     p.add_argument("name")
     p.add_argument("--out", help="output file (default .codegraph/view-NAME.html)")
     p.add_argument("--open", action="store_true", help="open it in the browser")
@@ -125,6 +129,7 @@ def main(argv: list[str] | None = None) -> int:
         "trace": lambda: g.trace(a.src, a.dst, a.depth),
         "subclasses": lambda: g.subclasses(a.name, a.limit),
         "view": lambda: _view(g, root, a),
+        "map": lambda: _view(g, root, a),
     }[a.cmd]()
     print(out)
     if note:
@@ -133,12 +138,17 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _view(g: Graph, root: Path, a) -> str:
-    did, err = g._one(a.name)
-    if err:
-        return err
-    out = Path(a.out) if a.out else root / ".codegraph" / f"view-{g.defs[did].name}.html"
+    did = None
+    if a.cmd == "view":
+        did, err = g._one(a.name)
+        if err:
+            return err
+        default = root / ".codegraph" / f"view-{g.defs[did].name}.html"
+    else:
+        default = root / ".codegraph" / "map.html"
+    out = Path(a.out) if a.out else default
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(view.render(g, did, root))
+    out.write_text(view.render(g, did, root, "focus" if did else "map"), encoding="utf-8")
     if a.open:
         import webbrowser
         webbrowser.open(out.resolve().as_uri())

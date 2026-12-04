@@ -217,3 +217,28 @@ def test_agent_instructions_print_without_an_index(tmp_path, capsys):
     assert cli.main(["--root", str(tmp_path), "agent-instructions"]) == 0
     assert "codegraph tests-for NAME" in capsys.readouterr().out
     assert not (tmp_path / ".codegraph").exists()
+
+
+def test_map_embeds_metrics_and_opens_on_the_map(tmp_path, capsys):
+    _write(tmp_path, FLAT)
+    out = tmp_path / "m.html"
+    cli.main(["--root", str(tmp_path), "map", "--out", str(out)])
+    data = json.loads(re.search(r'id="data">(.*?)</script>', out.read_text(), re.S).group(1))
+    assert data["mode"] == "map" and data["focus"] is None
+    by = {n[0]: n for n in data["nodes"]}
+    # helper: called by run (1 production function within 4 calls), reached by test_run
+    assert by["helper"][8:] == [1, 1, 1]
+    assert by["run"][8:] == [0, 1, 1]
+
+
+def test_page_script_parses(tmp_path):
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    page = (Path(view.__file__).parent / "view.html").read_text()
+    scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+    js = tmp_path / "page.js"
+    js.write_text(scripts[-1])
+    subprocess.run([node, "--check", str(js)], check=True)
