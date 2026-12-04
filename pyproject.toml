@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "codegraph"
 version = "0.1.0"
-description = "Type-aware Python call graph with compact answers for coding agents"
+description = "Type-aware call graph for Python and JS/TS/Vue with compact answers for coding agents"
 requires-python = ">=3.11"
 license = "MIT"
 dependencies = []
@@ -20,7 +20,7 @@ codegraph = "codegraph.cli:main"
 packages = ["codegraph"]
 
 [tool.setuptools.package-data]
-codegraph = ["view.html"]
+codegraph = ["view.html", "js/scan.cjs", "js/babel-parser.cjs", "js/LICENSE-babel-parser"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

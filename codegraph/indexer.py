@@ -1,4 +1,7 @@
-"""Build a call graph for a Python project using the standard-library ast module.
+"""Build a call graph for a project: Python with the standard-library ast module,
+JavaScript / TypeScript / Vue through jsindex.py (needs Node.js).
+
+Python resolution:
 
 Resolution goes beyond plain name matching:
 - nested functions are their own nodes, so an outer function is never reported
@@ -17,21 +20,24 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import re
 import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 SKIP_PARTS = {"venv", "env", "node_modules", "__pycache__", "site-packages", "build", "dist",
-              "graphify-out", "migrations"}
+              "graphify-out", "migrations", "coverage", "bower_components", "jspm_packages"}
 
 
 def is_test_file(rel: str) -> bool:
-    """tests/x.py, pkg/tests/x.py, test_x.py, x_test.py and conftest.py count as tests."""
+    """Test code: files under tests/, test/ or __tests__/, test_x.py, x_test.py,
+    conftest.py, x.test.js and x.spec.ts (any JS/TS extension)."""
     parts = rel.split("/")
     name = parts[-1]
-    return (any(p in ("tests", "test") for p in parts[:-1]) or name.startswith("test_")
-            or name.endswith("_test.py") or name == "conftest.py")
+    return (any(p in ("tests", "test", "__tests__") for p in parts[:-1]) or
+            (name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"))
+            or bool(re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", name)))
 
 
 def configured_paths(root: Path) -> list[str] | None:
@@ -64,6 +70,7 @@ class Def:
     methods: list[str] = field(default_factory=list)   # method names (classes only)
     route: str | None = None                          # "POST /turn" for API handlers
     signature: str = ""
+    http: list[str] = field(default_factory=list)     # "GET /api/x" requests it sends (JS)
 
 
 @dataclass
@@ -411,6 +418,7 @@ class Index:
         self.root = root
         self.defs: dict[str, Def] = {}
         self.edges: list[Edge] = []
+        self.notes: list[str] = []
 
     # public helpers used by query.py
     def to_json(self) -> dict:
@@ -430,15 +438,21 @@ def _skip_dir(d: Path) -> bool:
     return d.name.startswith(".") or d.name in SKIP_PARTS or (d / "pyvenv.cfg").exists()
 
 
+def _source(name: str) -> bool:
+    from .jsindex import is_js
+    return name.endswith(".py") or is_js(name)
+
+
 def _iter_files(root: Path, paths: list[str] | None = None):
-    """Every .py file under the given paths (default: the whole root), skipping
-    hidden folders, virtualenvs, build output and caches."""
+    """Every .py, .js/.ts/.vue (and friends) file under the given paths
+    (default: the whole root), skipping hidden folders, virtualenvs,
+    node_modules, build output and caches."""
     import os
     root = root.resolve()
     tops = [root / x for x in paths] if paths else [root]
     seen = set()
     for top in tops:
-        if top.is_file() and top.suffix == ".py":
+        if top.is_file() and _source(top.name):
             if top not in seen:
                 seen.add(top)
                 yield top
@@ -449,7 +463,7 @@ def _iter_files(root: Path, paths: list[str] | None = None):
             here = Path(dirpath)
             dirnames[:] = sorted(n for n in dirnames if not _skip_dir(here / n))
             for f in sorted(filenames):
-                if f.endswith(".py"):
+                if _source(f):
                     p = here / f
                     if p not in seen:
                         seen.add(p)
@@ -458,16 +472,14 @@ def _iter_files(root: Path, paths: list[str] | None = None):
 
 def build(root: Path, cache_path: Path | None = None, paths: list[str] | None = None) -> Index:
     root = root.resolve()
-    cache: dict = {}
-    if cache_path and cache_path.exists():
-        try:
-            cache = json.loads(cache_path.read_text())
-        except Exception:
-            cache = {}
     scans: list[_FileScan] = []
     new_cache: dict = {}
+    js_files: list[str] = []
     for p in _iter_files(root, paths):
         rel = p.relative_to(root)
+        if p.suffix != ".py":
+            js_files.append(rel.as_posix())
+            continue
         raw = p.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         try:
@@ -479,6 +491,13 @@ def build(root: Path, cache_path: Path | None = None, paths: list[str] | None = 
         scans.append(s)
         new_cache[rel.as_posix()] = digest
     ix = _resolve(root, scans)
+    if js_files:
+        from .jsindex import build_js
+        defs, edges, notes = build_js(root, js_files, cache_path.with_name("js-scan.json") if cache_path else None,
+                                      Def, Edge, is_test_file)
+        ix.defs.update(defs)
+        ix.edges += edges
+        ix.notes += notes
     if cache_path:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps(new_cache))

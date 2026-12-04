@@ -1,4 +1,4 @@
-"""codegraph CLI: build and query a Python call graph.
+"""codegraph CLI: build and query a call graph (Python, JavaScript, TypeScript, Vue).
 
   codegraph [--root DIR] build
   codegraph find NAME
@@ -15,7 +15,7 @@
   codegraph hooks [--remove]    add the live-map hook for Claude Code
 
 The index lives in DIR/.codegraph/index.json and is rebuilt automatically
-when any scanned .py file is newer than it.
+when any scanned source file is newer than it.
 """
 from __future__ import annotations
 
@@ -71,8 +71,10 @@ def load(root: Path, force: bool = False, cli_paths: str | None = None) -> tuple
             gi.write_text("*\n")
         note = (f"(index rebuilt: {len(files)} files, {len(ix.defs)} defs, {len(ix.edges)} edges, "
                 f"{time.time() - t:.1f}s)")
+        for n in ix.notes:
+            note += "\n" + n
         if not files:
-            note += "\nNo .py files found. Pass --paths or set [tool.codegraph] paths in pyproject.toml."
+            note += "\nNo source files found. Pass --paths or set [tool.codegraph] paths in pyproject.toml."
     else:
         ix = indexer.Index.from_json(json.loads(idx.read_text()))
     return Graph(ix), note
@@ -193,21 +195,22 @@ def _view(g: Graph, root: Path, a) -> str:
 AGENT_SNIPPET = """\
 ## Code navigation (codegraph)
 
-This repo has `codegraph`, a call graph of the Python code. Prefer it to grep
-when the question is about who calls what:
+This repo has `codegraph`, a call graph of the code (Python, JavaScript,
+TypeScript, Vue). Prefer it to grep when the question is about who calls what:
 
 - `codegraph callers NAME [--tests]`: direct callers, with exact totals.
 - `codegraph trace FROM TO`: the call path between two functions, including
   calls through Protocols.
 - `codegraph impact NAME`: what a change to NAME can affect (functions, API
-  routes, tests).
-- `codegraph tests-for NAME`: the tests that can reach NAME, plus a pytest
-  command. Run these after changing NAME instead of guessing.
+  routes, pages, tests).
+- `codegraph tests-for NAME`: the tests that can reach NAME, plus a command to
+  run them. Run these after changing NAME instead of guessing.
 
-NAME can be `func`, `Class.method` or `path.py:Class.method`. Answers list
-exact totals; `--limit N` shows more lines. The graph is static: calls through
-getattr, untyped parameters and monkeypatching are not seen, so confirm in the
-source before deleting or renaming anything."""
+NAME can be `func`, `Class.method`, `useStore.action`, a Vue component name, or
+`path:Qual.name`. Answers list exact totals; `--limit N` shows more lines. The
+graph is static: calls through getattr, untyped parameters, `obj[key]()`,
+event buses and monkeypatching are not seen, so confirm in the source before
+deleting or renaming anything."""
 
 
 if __name__ == "__main__":

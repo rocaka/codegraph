@@ -229,40 +229,52 @@ body.live #legend, body.live #mini { bottom: 58px; }
 "use strict";
 // ------------------------------------------------------------------ data
 const D = JSON.parse(document.getElementById("data").textContent);
-const isTestFile = f => /(^|\/)tests?\//.test(f) || /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$/.test(f);
+const isTestFile = f => /(^|\/)(tests?|__tests__)\//.test(f) || /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.py$/.test(f) ||
+  /\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
 const N = D.nodes.map((n, i) => {
   const name = n[0], dot = name.lastIndexOf(".");
   return {i, name, kind: n[1], file: n[2], line: n[3], sig: n[4], route: n[5], test: !!n[6], module: n[7],
-    blast: n[8], tests: n[9], callers: n[10], end: n[11] || n[3], fn: name.slice(dot + 1), owner: dot > 0 ? name.slice(0, dot) : "",
+    blast: n[8], tests: n[9], callers: n[10], end: n[11] || n[3], http: n[12] || "", fn: name.slice(dot + 1), owner: dot > 0 ? name.slice(0, dot) : "",
     tf: isTestFile(n[2])};
 });
 const E = D.edges.map(e => ({s: e[0], d: e[1], kind: e[2], how: e[3], line: e[4]}));
 const inc = N.map(() => []), out = N.map(() => []);
 for (const e of E) { out[e.s].push(e); inc[e.d].push(e); }
 const CALLS = ["calls", "dispatch", "constructs"], WITH_REFS = [...CALLS, "references"];
-const isFn = n => n.kind === "function" || n.kind === "method";
+const isFn = n => n.kind === "function" || n.kind === "method" || n.kind === "component";
+const boxy = n => n.kind === "class" || n.kind === "component";
 const untested = n => !n.tf && isFn(n) && n.tests === 0;
 
-// packages: the main top-level package is split into its subpackages so groups
-// read "services", "api", ...; smaller top-level folders stay whole
-const topSize = new Map();
-for (const n of N) if (!n.tf) { const t = n.module.split(".")[0]; topSize.set(t, (topSize.get(t) || 0) + 1); }
-const prodTotal = [...topSize.values()].reduce((a, b) => a + b, 0);
-const [mainTop, mainSize] = [...topSize].sort((a, b) => b[1] - a[1])[0] || ["", 0];
-const splitMain = mainSize > prodTotal / 2;
+// packages: while one folder holds most of the production code and has
+// subfolders of its own, groups come from inside it, so they read "services",
+// "api", "components"...; smaller folders elsewhere stay whole
+const partsOf = n => n.file.endsWith(".py") ? n.module.split(".") : n.file.replace(/\.[^./]+$/, "").split("/");
+for (const n of N) n.parts = partsOf(n);
+const prodN = N.filter(n => !n.tf);
+const prefix = [];
+for (;;) {
+  const under = prodN.filter(n => prefix.every((p, i) => n.parts[i] === p) && n.parts.length > prefix.length + 1);
+  const cnt = new Map();
+  for (const n of under) cnt.set(n.parts[prefix.length], (cnt.get(n.parts[prefix.length]) || 0) + 1);
+  const [top, size] = [...cnt].sort((a, b) => b[1] - a[1])[0] || ["", 0];
+  const subdirs = new Set(under.filter(n => n.parts[prefix.length] === top && n.parts.length > prefix.length + 2)
+    .map(n => n.parts[prefix.length + 1]));
+  if (!top || size <= prodN.length / 2 || subdirs.size < 1) break;
+  prefix.push(top);
+}
 function groupOf(n) {
   if (n.tf) return "tests";
-  const p = n.module.split(".");
-  if (splitMain && p[0] === mainTop) return p.length > 2 ? p[1] : mainTop;
-  return p[0] || "(top level)";
+  const p = n.parts;
+  if (prefix.length && prefix.every((x, i) => p[i] === x)) return p.length > prefix.length + 1 ? p[prefix.length] : prefix[prefix.length - 1];
+  return p.length > 1 ? p[0] : "(top level)";
 }
 
 // modules (files) are the map's nodes; definitions sit inside them
 const mods = [], modOf = new Map();
 for (const n of N) {
   if (!modOf.has(n.file)) {
-    const base = n.file.split("/").pop().replace(/\.py$/, "");
-    const label = base === "__init__" ? (n.file.split("/").slice(-2, -1)[0] || "") + "/__init__" : base;
+    const base = n.file.split("/").pop().replace(/\.[^.]+$/, "");
+    const label = base === "__init__" || base === "index" ? (n.file.split("/").slice(-2, -1)[0] || "") + "/" + base : base;
     modOf.set(n.file, mods.length);
     mods.push({i: mods.length, file: n.file, label, group: groupOf(n), tf: n.tf, members: [], defs: 0,
       x: 0, y: 0, vx: 0, vy: 0, r: 0});
@@ -611,9 +623,9 @@ function draw(now) {
           additive(true); glow(p.x, p.y, rr * (2.6 + 2.6 * imp(n)), col, a * (0.5 + 0.5 * imp(n))); additive(false);
           ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(p.x, p.y, rr * 0.6, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
         } else {
-          ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(p.x, p.y, n.kind === "class" ? rr * 1.25 : rr, 0, Math.PI * 2);
+          ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(p.x, p.y, boxy(n) ? rr * 1.25 : rr, 0, Math.PI * 2);
           ctx.fillStyle = col; ctx.fill();
-          if (n.kind === "class") { ctx.strokeStyle = C.ink; ctx.globalAlpha = a * 0.5; ctx.lineWidth = 0.8 / k; ctx.stroke(); }
+          if (boxy(n)) { ctx.strokeStyle = C.ink; ctx.globalAlpha = a * 0.5; ctx.lineWidth = 0.8 / k; ctx.stroke(); }
         }
         if (fx && state.color === "untested" && untested(n)) {      // untested code smoulders
           const fl = 0.5 + 0.5 * Math.sin(now / 170 + x * 2.3) * Math.sin(now / 530 + x);
@@ -919,6 +931,13 @@ function legend() {
 
 // ------------------------------------------------------------------ side panel
 function pytestCmd(tests) {
+  const js = tests.filter(t => !N[t].file.endsWith(".py")), py = tests.filter(t => N[t].file.endsWith(".py"));
+  const out = [];
+  if (py.length) out.push(pyCmd(py));
+  if (js.length) out.push("test files: " + [...new Set(js.map(t => N[t].file))].sort().join(" "));
+  return out.join("\n");
+}
+function pyCmd(tests) {
   const files = [...new Set(tests.map(t => N[t].file))].sort();
   if (files.length > 3 || tests.length > 12) return "pytest " + files.join(" ");
   return "pytest " + tests.map(t => N[t].file + "::" + N[t].name.split(".").join("::")).join(" ");
@@ -926,7 +945,7 @@ function pytestCmd(tests) {
 function edgeRows(list, other, label) {
   if (!list.length) return "";
   return `<h2>${label} · ${list.length}</h2>` + list.slice(0, 60).map(e => {
-    const o = N[other(e)], how = e.kind === "dispatch" ? " · via Protocol" : e.kind === "references" ? " · passed as value" : e.how === "name-match" ? " · name guess" : "";
+    const o = N[other(e)], how = e.kind === "dispatch" ? " · via Protocol" : e.kind === "references" ? " · passed as value" : e.how === "name-match" ? " · name guess" : e.how === "template" || e.how === "auto" ? " · in template" : "";
     return `<div class="row"><a data-pick="${o.i}">${esc(o.name)}</a> <span class="muted">line ${e.line}${how}</span></div>`;
   }).join("") + (list.length > 60 ? `<div class="muted">… ${list.length - 60} more</div>` : "");
 }
@@ -944,6 +963,7 @@ function side() {
   let h = `<h2>${state.mode === "focus" && k === state.focus ? "Focus" : "Selected"}</h2>` +
     `<div class="mono"><b>${esc(n.name)}</b></div>` +
     `<div class="muted">${esc(n.kind)} · ${esc(groupOf(n))}${n.route ? " · route " + esc(n.route) : ""}${n.test ? " · test" : ""}</div>` +
+    (n.http ? `<div class="sig mono">HTTP ${esc(n.http)}</div>` : "") +
     `<div class="row"><a href="${editorLink(n)}">${esc(n.file)}:${n.line}</a> <span class="muted">(VS Code)</span></div>` +
     (n.sig ? `<div class="sig mono">${esc(n.sig)}</div>` : "");
   if (!n.tf) h += `<div class="stats"><div class="stat"><b>${n.callers}</b><span>direct callers</span></div>` +

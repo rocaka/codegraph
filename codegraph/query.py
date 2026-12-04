@@ -5,7 +5,9 @@ never has to guess whether a list was cut off.
 """
 from __future__ import annotations
 
+import json
 from collections import deque
+from pathlib import Path
 
 from .indexer import Def, Index, is_test_file
 
@@ -32,7 +34,8 @@ class Graph:
             return [name]
         if ":" in name:  # path.py:Qual.name
             path, qual = name.split(":", 1)
-            return [d.id for d in self.defs.values() if d.file.endswith(path) and d.id.endswith("." + qual)]
+            return [d.id for d in self.defs.values()
+                    if (d.file.endswith(path) or d.module.endswith(path)) and d.id.endswith("." + qual)]
         hits = [d.id for d in self.defs.values() if d.id.endswith("." + name)]
         return hits
 
@@ -143,7 +146,7 @@ class Graph:
         files = sorted({self.defs[k].file for k in prod})
         lines = [f"Impact of {self.short(did)} ({self.loc(did)}), up to {depth} levels:",
                  f"  {len(prod)} production function(s) in {len(files)} file(s); "
-                 f"{len(routes)} API route(s); {len(tests)} test(s)"]
+                 f"{len(routes)} route(s) or page(s); {len(tests)} test(s)"]
         if routes:
             lines.append("  Routes: " + "; ".join(f"{self.defs[r].route} ({self.loc(r)})" for r in routes))
         by_depth = sorted(prod.items(), key=lambda kv: (kv[1][0], self.defs[kv[0]].file))
@@ -154,7 +157,7 @@ class Graph:
         if len(by_depth) > limit:
             lines.append(f"    ... {len(by_depth) - limit} more (raise --limit)")
         if tests:
-            lines.append("  Run: " + self._pytest_cmd(tests))
+            lines += ["  Run: " + c for c in self._run_cmds(tests)]
         return "\n".join(lines)
 
     def tests_for(self, name: str, depth: int, limit: int) -> str:
@@ -171,8 +174,31 @@ class Graph:
         if len(tests) > limit:
             lines.append(f"  ... {len(tests) - limit} more")
         if tests:
-            lines.append("Run: " + self._pytest_cmd([k for _, k in tests]))
+            lines += ["Run: " + c for c in self._run_cmds([k for _, k in tests])]
         return "\n".join(lines)
+
+    def _run_cmds(self, test_ids: list[str]) -> list[str]:
+        py = [t for t in test_ids if self.defs[t].file.endswith(".py")]
+        js = [t for t in test_ids if not self.defs[t].file.endswith(".py")]
+        out = [self._pytest_cmd(py)] if py else []
+        if js:
+            out.append(self._js_cmd(js))
+        return out
+
+    def _js_cmd(self, test_ids: list[str]) -> str:
+        files = sorted({self.defs[t].file for t in test_ids})
+        runner = None
+        try:
+            pkg = json.loads((Path(self.ix.root) / "package.json").read_text())
+            deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+            runner = next((r for r in ("vitest", "jest", "mocha") if r in deps), None)
+        except (OSError, ValueError):
+            pass
+        if runner == "vitest":
+            return "npx vitest run " + " ".join(files)
+        if runner in ("jest", "mocha"):
+            return f"npx {runner} " + " ".join(files)
+        return "test files: " + " ".join(files)
 
     def _pytest_cmd(self, test_ids: list[str]) -> str:
         files = sorted({self.defs[t].file for t in test_ids})

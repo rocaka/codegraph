@@ -67,7 +67,7 @@ def _data(g: Graph, focus: str | None, root: Path, mode: str, live: bool = False
     for d in ids:
         x = g.defs[d]
         nodes.append([g.short(d), x.kind, x.file, x.line, x.signature, x.route or "",
-                      1 if x.is_test else 0, x.module, *met[d], x.end])
+                      1 if x.is_test else 0, x.module, *met[d], x.end, "; ".join(x.http)])
     edges = [[pos[e.src], pos[e.dst], e.kind, e.how, e.line]
              for e in g.ix.edges if e.src in pos and e.dst in pos]
     return {"root": str(root), "project": root.name, "mode": mode, "live": live,

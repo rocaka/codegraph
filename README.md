@@ -1,8 +1,10 @@
 # codegraph
 
-A small, type-aware call graph for Python projects, built to give coding agents
-short answers they can trust without re-checking with grep. Standard library
-only; written from scratch (no Graphify code).
+A small, type-aware call graph for Python and JavaScript / TypeScript / Vue
+projects, built to give coding agents short answers they can trust without
+re-checking with grep. Python support is standard library only; JS/Vue support
+needs Node.js and ships its own copy of `@babel/parser` (MIT), so nothing is
+installed into your project. Written from scratch (no Graphify code).
 
 ## Use
 
@@ -20,14 +22,16 @@ Commands: `find`, `callers [--tests]`, `callees`, `impact [--depth] [--refs]`,
 `tests-for [--depth] [--refs]`, `trace A B`, `subclasses`, `map`, `view`,
 `serve`, `hooks`, `agent-instructions`. Every answer starts with an exact total and says when
 lines are hidden (`--limit`, default 25). Names can be bare (`parse_date`),
-qualified (`Class.method`) or `path.py:Qual.name`. Use `--root DIR` to query
+qualified (`Class.method`, `useCartStore.checkout`) or `path:Qual.name`
+(`app/svc.py:Cart.total`, `src/api/user:getUser`). Use `--root DIR` to query
 another folder.
 
 ### Which files are scanned
 
-By default every `.py` file under the root, skipping hidden folders,
+By default every `.py`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx` and `.vue`
+file under the root (not `.d.ts` or `.min.js`), skipping hidden folders,
 virtualenvs (any folder with `pyvenv.cfg`), `venv`, `env`, `build`, `dist`,
-`site-packages`, `node_modules` and `migrations`. To narrow it, pass
+`coverage`, `site-packages`, `node_modules` and `migrations`. To narrow it, pass
 `--paths src,tests` or add to `pyproject.toml`:
 
 ```toml
@@ -35,8 +39,10 @@ virtualenvs (any folder with `pyvenv.cfg`), `venv`, `env`, `build`, `dist`,
 paths = ["src", "tests"]
 ```
 
-Files under a `tests/` or `test/` folder, `test_*.py`, `*_test.py` and
-`conftest.py` count as tests. The index lives in `.codegraph/` (which ignores
+Files under a `tests/`, `test/` or `__tests__/` folder, `test_*.py`,
+`*_test.py`, `conftest.py` and `*.test.*` / `*.spec.*` count as tests. In JS,
+each `test()`/`it()` callback is a test; a test file without them (a plain
+script of asserts) is one test as a whole. The index lives in `.codegraph/` (which ignores
 itself in git) and is rebuilt when a file is added, removed or changed, or the
 settings change.
 
@@ -120,6 +126,8 @@ Agents use the tool when the project tells them about it. Run
 
 ## What it resolves
 
+Python:
+
 - Imports, relative imports, re-exports and `importlib.import_module("...")`.
 - Nested functions as their own callers.
 - `self.x.method()` and `param.method()` through annotations, constructor
@@ -133,13 +141,39 @@ Agents use the tool when the project tells them about it. Run
   listed by `callers` and `trace`, but `impact` and `tests-for` walk only real
   calls unless you pass `--refs` (passing a function is not running it).
 
-Edges record how they were resolved; the 14 name-only guesses are labelled
+JavaScript, TypeScript and Vue:
+
+- ES imports, `export * from` and `export {a as b} from` chains, `index.js`
+  folders, and path aliases from `vite.config`, `jsconfig.json` or
+  `tsconfig.json` (`@/` defaults to `src/`).
+- Vue single-file components: `<script setup>` and Options API members
+  (`methods`, `computed`, `this.x()`), calls and computed values used in the
+  template, and child components rendered there. A child is found through its
+  import, `components: {...}`, `app.component(...)` or, as auto-import plugins
+  do, a unique `.vue` file with that name.
+- Pinia stores (options and setup style), composables and factories:
+  `const store = useCart()` then `store.checkout()`, or `const { tick } = useClock()`,
+  resolve to the function defined inside. A function's return value is tracked
+  (`return new Repo()`, `return store`).
+- Classes: `new X()`, `this.method()`, `extends`, and JSDoc
+  `@param {Type} name` / `@returns {Type}`.
+- Router entries (`{path, component}`, nested `children`) mark the page
+  component with `PAGE /path`; `impact` lists the pages a change reaches.
+- HTTP calls (`axios.get`, `request.post`, `fetch`, `{url, method}`) are
+  recorded on the calling function, e.g. `GET /api/v2/users/{}`.
+- JSX components in `.jsx`/`.tsx`.
+
+Edges record how they were resolved; name-only guesses are labelled
 `(guess: name match)` in output.
 
 ## Not resolved
 
-Calls through `getattr`, untyped parameters, recursion, framework callbacks
-with no visible call, and monkeypatching. `tests-for` is a static
+Python: calls through `getattr`, untyped parameters, recursion, framework
+callbacks with no visible call, and monkeypatching. JavaScript: calls on
+untyped parameters (unless a project method with that name is unique),
+computed property names (`obj[key]()`), event-bus `emit`/`on` pairs,
+components from UI libraries, and test mocks. TypeScript types are not
+used yet beyond JSDoc-style names. `tests-for` is a static
 over-approximation: it lists every test that can reach the function.
 
 ## Results on a private FastAPI service (2026-12-04)
@@ -169,6 +203,21 @@ Agent token use (Explore subagents on Opus, one run each, every answer correct):
 
 About 38k tokens of each run is fixed agent overhead, so the saving on the
 work itself is larger than these totals show.
+
+## Results on a private Vue 3 frontend (2026-12-04)
+
+About 31k lines: 69 `.vue` single-file components and 252 JavaScript files,
+using Pinia setup stores, composables, vue-router and axios.
+
+| Check | Result |
+|---|---|
+| Index build (321 files, cold / cached scan) | 0.8 s / 0.2 s |
+| Definitions and edges | 1,617 and 2,899 |
+| Calls on project symbols that resolve (built-in methods like `.map` excluded) | 99.6% (5,044 of 5,065) |
+| Template component tags resolved | all project components; only UI-library tags (`van-*`) left |
+
+Test selection on this project has not yet been checked against a runtime key
+the way the Python numbers above were.
 
 ## Tests
 
