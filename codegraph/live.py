@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HEADER = "X-Codegraph"          # custom header: browsers can't send it cross-site without a preflight
-HISTORY = 60
+HISTORY = 500
 
 
 # ----------------------------------------------------------------- client side

@@ -61,6 +61,21 @@ settings change.
   the shortest call chain is drawn on the map as an animated line, including
   hops through a Protocol, with each hop's file and line in the side panel.
 
+**Effects** (`e` toggles; off by default if your system asks for reduced motion):
+
+- **Night theme** (`t` cycles light / dark / night; the live map starts in
+  night): glowing nodes on a starfield, brighter the more callers they have.
+- **Calls flow:** particles travel along every link from caller to callee;
+  hover a module or function to see only its flows.
+- **Smooth zoom:** modules gradually open into their functions as you zoom.
+- **Ripples:** "Impact ripple" and "Test ripple" (side panel) send a wave out
+  from a function one call level at a time, lighting each caller or test as
+  it is reached. `codegraph impact` and `tests-for` trigger it on the live map.
+- **Path comet:** a traced path is run by a comet that flares at each
+  Protocol hop.
+- **Untested embers:** in "Untested code" colouring, untested functions
+  smoulder.
+
 `codegraph view NAME` writes the same page opened on one function's focus
 view. Keys: `/` search, `1` `2` `3` modes, `t` light/dark, `+` `-` `0` zoom,
 `Esc` clear. File links open in VS Code. The data is embedded, so on a project
@@ -84,6 +99,11 @@ While `serve` runs, the map updates as things happen:
   camera follows the agent until you pan (press `f` or "Follow" to resume).
 - After an edit, the index rebuilds and the page reloads in place, keeping its
   zoom and layout.
+- The cursor is a comet with a tail; edits throw sparks.
+- **Session replay:** the timeline at the bottom has a tick for every step
+  (blue reads, orange edits, white queries). Drag to scrub, ▶ to play the
+  session back as a time-lapse at 1×, 3× or 8×, "● Live" to return. The
+  server keeps the last 500 events, so a reloaded page still has them.
 
 `codegraph hooks` adds a PostToolUse hook to `.claude/settings.local.json`
 (personal, not committed); `codegraph hooks --remove` takes it out. The hook

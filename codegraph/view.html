@@ -14,6 +14,15 @@
   --other: #8f8f8f; --tests: #c9c9c9; --neutral: #d4d4d4;
   --ramp: #cce3fd,#9dc8f7,#6aabf1,#338ced,#2370cd,#1757ac,#0e3d7e;
 }
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --page: #02040a; --surface: #0a0f1e; --ink: #e6ebff; --muted: #8a93b2; --line: #1a2240;
+  --axis: #2a3760; --ring: rgba(255,255,255,0.08); --chip: #121a32;
+  --accent: #5aa9ff; --accent-ink: #02040a; --path: #ff8a3d; --critical: #ff4d5e;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --other: #7b829c; --tests: #39426a; --neutral: #2b3454;
+  --ramp: #0e3d7e,#1757ac,#2370cd,#338ced,#6aabf1,#9dc8f7,#cce3fd;
+}
 :root[data-theme="dark"] {
   color-scheme: dark;
   --page: #0b0b0b; --surface: #191919; --ink: #efefef; --muted: #9c9c9c; --line: #303030;
@@ -120,6 +129,18 @@ body.live #feed { display: block; }
 #followBtn { display: none; }
 body.live #followBtn { display: inline-block; }
 #followBtn.on { border-color: var(--accent); color: var(--accent); }
+#timeline { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 36px; display: none; align-items: center; gap: 8px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; box-shadow: 0 4px 16px rgba(0,0,0,.08); }
+body.live #timeline { display: flex; }
+body.live #legend, body.live #mini { bottom: 58px; }
+#timeline button, #timeline select { font-size: 12px; padding: 2px 8px; }
+#tlTrack { position: relative; flex: 1; height: 22px; cursor: pointer; }
+#tlTrack::before { content: ""; position: absolute; left: 0; right: 0; top: 10px; height: 2px; background: var(--line); border-radius: 1px; }
+#tlTicks i { position: absolute; top: 5px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; opacity: .85; }
+#tlHead { position: absolute; top: 0; width: 2px; height: 22px; margin-left: -1px; background: var(--ink); box-shadow: 0 0 6px var(--accent); }
+#tlInfo { color: var(--muted); font-size: 12px; white-space: nowrap; min-width: 110px; text-align: right; }
+#tlLive.on { color: #0aac23; border-color: #0aac23; }
+#fxBtn.on { color: var(--accent); border-color: var(--accent); }
 #zoom { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 4px; }
 #zoom button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1; }
 /* focus view */
@@ -182,7 +203,8 @@ body.live #followBtn { display: inline-block; }
   <span class="spacer"></span>
   <span class="hint"><kbd>/</kbd> search · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> modes · <kbd>Esc</kbd> clear</span>
   <button id="followBtn" class="on" title="Camera follows Claude (f)">◎ Follow</button>
-  <button id="theme" title="Light / dark (t)">◐</button>
+  <button id="fxBtn" class="on" title="Motion effects (e)">✦ Effects</button>
+  <button id="theme" title="Theme: light / dark / night (t)">◐</button>
   <datalist id="names"></datalist>
 </header>
 <main>
@@ -192,6 +214,10 @@ body.live #followBtn { display: inline-block; }
     <div id="zoom" class="only-map-like"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button><button id="zfit" title="Fit">⤢</button></div>
     <div id="feed"><div class="hd"><span class="dot"></span>Claude activity<span class="st" id="liveSt">connecting…</span></div><ul id="feedList"><li class="empty">Waiting for activity…</li></ul></div>
     <div id="legend"></div>
+    <div id="timeline"><button id="tlPlay" title="Replay the session as a time-lapse">▶</button>
+      <select id="tlSpeed" title="Replay speed"><option value="1">1×</option><option value="3" selected>3×</option><option value="8">8×</option></select>
+      <div id="tlTrack" title="Drag to scrub through the session"><div id="tlTicks"></div><div id="tlHead"></div></div>
+      <span id="tlInfo"></span><button id="tlLive" class="on" title="Back to live">● Live</button></div>
     <canvas id="mini"></canvas>
     <div id="tip"></div>
     <div id="toast"></div>
@@ -297,7 +323,7 @@ function setTheme(t) {
   if (state.mode === "focus") { state.keepScroll = true; drawFocus(); }
 }
 let saved = null; try { saved = localStorage.getItem("codegraph-theme"); } catch (e) {}
-document.documentElement.dataset.theme = saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+document.documentElement.dataset.theme = saved || (D.live ? "night" : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 readColors();
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -416,9 +442,49 @@ function fitTo(pts, maxK = 8, animate = false, pad = 40) {
 }
 function flyTo(t) { fly = {from: {...view}, to: t, t0: performance.now(), dur: 650}; }
 const dotR = () => Math.min(3.2, 9 / view.k);
-const npos = n => { const m = mods[n.m]; return {x: m.x + n.ox, y: m.y + n.oy}; };
+const npos = n => { const m = mods[n.m], f = 0.12 + 0.88 * openness(); return {x: m.x + n.ox * f, y: m.y + n.oy * f}; };
 
 // ------------------------------------------------------------------ map: drawing
+const FX = {on: !matchMedia("(prefers-reduced-motion: reduce)").matches};
+const smooth = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+const OPEN0 = 1.0, OPEN1 = 1.9;
+const openness = () => smooth((view.k - OPEN0) / (OPEN1 - OPEN0));   // 0: modules closed, 1: functions out
+const isNight = () => document.documentElement.dataset.theme === "night";
+const maxCallers = Math.max(1, ...N.map(n => n.callers));
+const imp = n => Math.log1p(n.callers) / Math.log1p(maxCallers);
+const modIn = mods.map(() => 0);
+for (const e of E) if (CALLS.includes(e.kind) && N[e.s].m !== N[e.d].m) modIn[N[e.d].m]++;
+const maxIn = Math.max(1, ...modIn);
+const modImp = m => Math.log1p(modIn[m.i]) / Math.log1p(maxIn);
+// directed module flows, for the particles
+const dmod = new Map();
+for (const e of E) {
+  if (!CALLS.includes(e.kind)) continue;
+  const a = N[e.s].m, b = N[e.d].m;
+  if (a !== b) dmod.set(a + ">" + b, (dmod.get(a + ">" + b) || 0) + 1);
+}
+const DEDGES = [...dmod].map(([key, w]) => { const [a, b] = key.split(">").map(Number); return {a, b, w, ph: ((a * 7919 + b * 104729) % 997) / 997}; });
+const ctrl = (a, b, bend) => ({x: (a.x + b.x) / 2 + (b.y - a.y) * bend, y: (a.y + b.y) / 2 - (b.x - a.x) * bend});
+const qpt = (a, c, b, t) => { const u = 1 - t; return {x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y}; };
+const spriteCache = new Map();
+function rgb(hex) {
+  const h = hex.trim().replace("#", ""), n = parseInt(h.length === 3 ? h.split("").map(c => c + c).join("") : h, 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+}
+function sprite(color) {
+  let s = spriteCache.get(color); if (s) return s;
+  s = document.createElement("canvas"); s.width = s.height = 64;
+  const g = s.getContext("2d"), [r, gg, b] = rgb(color), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, "rgba(255,255,255,0.95)"); gr.addColorStop(0.14, `rgba(${r},${gg},${b},0.9)`);
+  gr.addColorStop(0.42, `rgba(${r},${gg},${b},0.26)`); gr.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); spriteCache.set(color, s); return s;
+}
+function glow(x, y, r, color, a) { if (a <= 0.01 || !color) return; ctx.globalAlpha = Math.min(1, a); ctx.drawImage(sprite(color), x - r, y - r, 2 * r, 2 * r); }
+function ring(x, y, r, color, width, a) { if (a <= 0.01) return; ctx.globalAlpha = Math.min(1, a); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); }
+const additive = on => { ctx.globalCompositeOperation = on && isNight() ? "lighter" : "source-over"; };
+const srng = rng(99);
+const STARS = Array.from({length: 240}, () => ({x: srng(), y: srng(), z: 0.2 + srng() * 0.8, p: srng() * 6.28}));
+
 function resize() {
   const r = $("stage").getBoundingClientRect(); DPR = window.devicePixelRatio || 1; W = r.width; H = r.height;
   cv.width = W * DPR; cv.height = H * DPR;
@@ -426,102 +492,170 @@ function resize() {
   dirty = true;
 }
 function draw(now) {
-  const k = view.k, fnLevel = k >= FN_K, ms = visMods(), on = new Set(ms.map(m => m.i));
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = C.surface; ctx.fillRect(0, 0, W, H);
+  const k = view.k, f = openness(), fnLevel = k >= FN_K, ms = visMods(), on = new Set(ms.map(m => m.i));
+  const night = isNight(), fx = FX.on;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+  if (night) {
+    const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.75);
+    g.addColorStop(0, C.surface); g.addColorStop(1, C.page); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#cfd8ff";
+    for (const s of STARS) {                            // parallax starfield
+      const x = ((s.x * W + view.tx * s.z * 0.08) % W + W) % W, y = ((s.y * H + view.ty * s.z * 0.08) % H + H) % H;
+      ctx.globalAlpha = 0.18 + 0.32 * s.z * (fx ? 0.7 + 0.3 * Math.sin(now / 900 + s.p) : 1);
+      ctx.fillRect(x, y, s.z * 1.5, s.z * 1.5);
+    }
+    ctx.globalAlpha = 1;
+  } else { ctx.fillStyle = C.surface; ctx.fillRect(0, 0, W, H); }
   ctx.setTransform(DPR * k, 0, 0, DPR * k, DPR * view.tx, DPR * view.ty);
-  const P = state.path, pathNodes = P ? new Set([P[0].s, ...P.map(e => e.d)]) : null;
-  const dim = !!P;
+  const P = state.path, pathNodes = P ? new Set([P[0].s, ...P.map(e => e.d)]) : null, dim = !!P;
   const hotMod = state.hoverMod ?? state.selMod, hotNode = state.hover ?? state.sel;
   const vis = {x0: -view.tx / k, y0: -view.ty / k, x1: (W - view.tx) / k, y1: (H - view.ty) / k};
   const inView = (x, y, r) => x + r > vis.x0 && x - r < vis.x1 && y + r > vis.y0 && y - r < vis.y1;
+  const ks = kinds();
 
-  // edges
-  if (!fnLevel) {
-    for (const e of MEDGES) {
-      if (!on.has(e.a) || !on.has(e.b)) continue;
-      const a = mods[e.a], b = mods[e.b], hot = hotMod != null && (e.a === hotMod || e.b === hotMod);
-      ctx.strokeStyle = hot ? C.accent : C.axis;
-      ctx.globalAlpha = dim ? 0.06 : hot ? 0.9 : (hotMod != null ? 0.08 : 0.18 + 0.5 * e.w / maxW);
-      ctx.lineWidth = (hot ? 1.5 : 0.6) * (1 + Math.log(e.w) * 0.5) / k;
-      const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.12, my = (a.y + b.y) / 2 - (b.x - a.x) * 0.12;
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(mx, my, b.x, b.y); ctx.stroke();
-    }
-  } else {
-    ctx.lineWidth = 1 / k;
-    for (const e of E) {
-      if (!kinds().includes(e.kind)) continue;
-      const a = N[e.s], b = N[e.d];
-      if (!on.has(a.m) || !on.has(b.m) || a.m === b.m && !(hotNode === e.s || hotNode === e.d)) continue;
-      const pa = npos(a), pb = npos(b);
-      if (!inView(pa.x, pa.y, 0) && !inView(pb.x, pb.y, 0)) continue;
-      const hot = hotNode != null && (e.s === hotNode || e.d === hotNode);
-      ctx.strokeStyle = hot ? (e.s === hotNode ? C.accent : C.path) : C.axis;
-      ctx.globalAlpha = dim ? 0.05 : hot ? 0.95 : hotNode != null ? 0.05 : 0.22;
-      ctx.lineWidth = (hot ? 1.6 : 0.8) / k;
-      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
-    }
+  // module links fade out as modules open into functions
+  if (f < 1) for (const e of MEDGES) {
+    if (!on.has(e.a) || !on.has(e.b)) continue;
+    const a = mods[e.a], b = mods[e.b], hot = hotMod != null && (e.a === hotMod || e.b === hotMod), c = ctrl(a, b, 0.12);
+    ctx.strokeStyle = hot ? C.accent : C.axis;
+    ctx.globalAlpha = (1 - f) * (dim ? 0.06 : hot ? 0.9 : (hotMod != null ? 0.08 : (night ? 0.28 : 0.18) + 0.5 * e.w / maxW));
+    ctx.lineWidth = (hot ? 1.5 : 0.6) * (1 + Math.log(e.w) * 0.5) / k;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(c.x, c.y, b.x, b.y); ctx.stroke();
   }
-  ctx.globalAlpha = 1;
-
-  // modules
-  for (const m of ms) {
-    if (!inView(m.x, m.y, m.r)) continue;
-    const faded = dim && !m.members.some(x => pathNodes.has(x)) || (hotMod != null && hotMod !== m.i && !fnLevel &&
-      !MEDGES.some(e => (e.a === hotMod && e.b === m.i) || (e.b === hotMod && e.a === m.i)));
-    ctx.globalAlpha = faded ? 0.18 : 1;
-    ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-    if (fnLevel) {
-      ctx.fillStyle = C.group[m.group]; ctx.globalAlpha *= 0.07; ctx.fill(); ctx.globalAlpha = faded ? 0.18 : 0.6;
-      ctx.strokeStyle = C.group[m.group]; ctx.lineWidth = 1.2 / k; ctx.stroke();
-    } else {
-      ctx.fillStyle = modColor(m); ctx.fill();
-      ctx.strokeStyle = C.surface; ctx.lineWidth = 2 / k; ctx.stroke();
-      if (state.color === "untested" && m.fns) {      // red arc: share of functions no test reaches
-        const share = m.untested / m.fns;
-        if (share > 0) { ctx.beginPath(); ctx.arc(m.x, m.y, m.r - 3 / k, -Math.PI / 2, -Math.PI / 2 + share * Math.PI * 2);
-          ctx.strokeStyle = C.critical; ctx.lineWidth = Math.max(3 / k, m.r * 0.35); ctx.stroke(); }
+  // function links fade in
+  if (f > 0) for (const e of E) {
+    if (!ks.includes(e.kind)) continue;
+    const a = N[e.s], b = N[e.d];
+    if (!on.has(a.m) || !on.has(b.m) || a.m === b.m && !(hotNode === e.s || hotNode === e.d)) continue;
+    const pa = npos(a), pb = npos(b);
+    if (!inView(pa.x, pa.y, 0) && !inView(pb.x, pb.y, 0)) continue;
+    const hot = hotNode != null && (e.s === hotNode || e.d === hotNode);
+    ctx.strokeStyle = hot ? (e.s === hotNode ? C.accent : C.path) : C.axis;
+    ctx.globalAlpha = f * (dim ? 0.05 : hot ? 0.95 : hotNode != null ? 0.05 : (night ? 0.3 : 0.22));
+    ctx.lineWidth = (hot ? 1.6 : 0.8) / k;
+    ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+  }
+  // calls flowing from caller to callee
+  if (fx && !dim) {
+    additive(true);
+    const dot = (x, y, r, col, a) => { if (night) glow(x, y, r * 2.2, col, a); else { ctx.globalAlpha = a * 0.85; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r * 0.55, 0, Math.PI * 2); ctx.fill(); } };
+    if (f < 1) for (const e of DEDGES) {
+      if (!on.has(e.a) || !on.has(e.b)) continue;
+      const hot = hotMod != null && (e.a === hotMod || e.b === hotMod);
+      if (hotMod != null && !hot) continue;
+      const lo = mods[Math.min(e.a, e.b)], hi = mods[Math.max(e.a, e.b)], c = ctrl(lo, hi, 0.12);
+      const len = Math.hypot(hi.x - lo.x, hi.y - lo.y) + 1;
+      if (!inView(c.x, c.y, len)) continue;
+      const n = Math.min(4, 1 + Math.floor(Math.log2(e.w))), col = hot ? (e.a === hotMod ? C.accent : C.path) : C.group[mods[e.a].group];
+      for (let j = 0; j < n; j++) {
+        const t = (now * 0.05 / len + e.ph + j / n) % 1, p = qpt(lo, c, hi, e.a < e.b ? t : 1 - t);
+        dot(p.x, p.y, (hot ? 4 : 3) / k, col, (1 - f) * Math.sin(Math.PI * t) * (hot ? 1 : 0.8));
       }
     }
-    if (m.i === state.selMod) { ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(m.x, m.y, m.r + 4 / k, 0, Math.PI * 2);
-      ctx.strokeStyle = C.ink; ctx.lineWidth = 2 / k; ctx.stroke(); }
+    if (f > 0) {
+      let cnt = 0;
+      for (let j = 0; j < E.length && cnt < 2500; j++) {
+        const e = E[j]; if (!ks.includes(e.kind)) continue;
+        const a = N[e.s], b = N[e.d];
+        if (!on.has(a.m) || !on.has(b.m) || a.m === b.m) continue;
+        const hot = hotNode != null && (e.s === hotNode || e.d === hotNode);
+        if (hotNode != null && !hot) continue;
+        const pa = npos(a), pb = npos(b);
+        if (!inView(pa.x, pa.y, 0) && !inView(pb.x, pb.y, 0)) continue;
+        const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) + 1, t = (now * 0.04 / len + (j * 0.61803) % 1) % 1;
+        cnt++;
+        dot(pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t, (hot ? 3.4 : 2.4) / k,
+          hot ? (e.s === hotNode ? C.accent : C.path) : C.group[groupOf(a)], f * Math.sin(Math.PI * t) * (hot ? 1 : 0.65));
+      }
+    }
+    additive(false);
   }
-  ctx.globalAlpha = 1;
+
+  // modules: glowing discs that open up into their functions
+  for (const m of ms) {
+    if (!inView(m.x, m.y, m.r * 2.2)) continue;
+    const faded = dim && !m.members.some(x => pathNodes.has(x)) || (hotMod != null && hotMod !== m.i && f < 0.5 &&
+      !MEDGES.some(e => (e.a === hotMod && e.b === m.i) || (e.b === hotMod && e.a === m.i)));
+    const fa = faded ? 0.18 : 1, col = modColor(m);
+    if (f < 1) {
+      const a = fa * (1 - f);
+      if (night) {
+        additive(true); glow(m.x, m.y, m.r * 2.3, col, a * (0.35 + 0.55 * modImp(m))); additive(false);
+        ctx.globalAlpha = a * 0.95; ctx.beginPath(); ctx.arc(m.x, m.y, m.r * 0.62, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+      } else {
+        ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+        ctx.strokeStyle = C.surface; ctx.lineWidth = 2 / k; ctx.stroke();
+      }
+      if (state.color === "untested" && m.fns && m.untested) {     // red arc: share of functions no test reaches
+        const rr = night ? m.r * 0.8 : m.r - 3 / k;
+        ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(m.x, m.y, rr, -Math.PI / 2, -Math.PI / 2 + m.untested / m.fns * Math.PI * 2);
+        ctx.strokeStyle = C.critical; ctx.lineWidth = Math.max(3 / k, m.r * (night ? 0.18 : 0.35)); ctx.stroke();
+      }
+    }
+    if (f > 0) {
+      ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.globalAlpha = f * fa * (night ? 0.05 : 0.07); ctx.fillStyle = C.group[m.group]; ctx.fill();
+      ctx.globalAlpha = f * fa * (night ? 0.4 : 0.6); ctx.strokeStyle = C.group[m.group]; ctx.lineWidth = 1.2 / k; ctx.stroke();
+    }
+    if (m.i === state.selMod) ring(m.x, m.y, m.r + 4 / k, C.ink, 2 / k, 1);
+  }
 
   // functions
-  if (fnLevel) {
+  if (f > 0.02) {
     const rr = dotR();
     for (const m of ms) {
       if (!inView(m.x, m.y, m.r)) continue;
       for (const x of m.members) {
-        const n = N[x], p = npos(n);
-        ctx.globalAlpha = dim && !pathNodes.has(x) ? 0.15 : 1;
-        ctx.beginPath(); ctx.arc(p.x, p.y, n.kind === "class" ? rr * 1.25 : rr, 0, Math.PI * 2);
-        ctx.fillStyle = nodeColor(n); ctx.fill();
-        if (n.kind === "class") { ctx.strokeStyle = C.ink; ctx.globalAlpha *= .5; ctx.lineWidth = 0.8 / k; ctx.stroke(); }
-        if (x === state.sel || x === state.hover) { ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(p.x, p.y, rr + 3 / k, 0, Math.PI * 2);
-          ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5 / k; ctx.stroke(); }
+        const n = N[x], p = npos(n), col = nodeColor(n), a = f * (dim && !pathNodes.has(x) ? 0.15 : 1);
+        if (night) {
+          additive(true); glow(p.x, p.y, rr * (2.6 + 2.6 * imp(n)), col, a * (0.5 + 0.5 * imp(n))); additive(false);
+          ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(p.x, p.y, rr * 0.6, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+        } else {
+          ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(p.x, p.y, n.kind === "class" ? rr * 1.25 : rr, 0, Math.PI * 2);
+          ctx.fillStyle = col; ctx.fill();
+          if (n.kind === "class") { ctx.strokeStyle = C.ink; ctx.globalAlpha = a * 0.5; ctx.lineWidth = 0.8 / k; ctx.stroke(); }
+        }
+        if (fx && state.color === "untested" && untested(n)) {      // untested code smoulders
+          const fl = 0.5 + 0.5 * Math.sin(now / 170 + x * 2.3) * Math.sin(now / 530 + x);
+          additive(true); glow(p.x, p.y, rr * (3 + 2.2 * fl), C.critical, a * (0.3 + 0.5 * fl)); additive(false);
+        }
+        if (x === state.sel || x === state.hover) ring(p.x, p.y, rr + 3 / k, C.ink, 1.5 / k, 1);
       }
     }
-    ctx.globalAlpha = 1;
   }
+  ctx.globalAlpha = 1;
 
-  drawLive(now, fnLevel, on);
+  drawWaves(now, on);
+  drawLive(now, f, on);
 
-  // path overlay: marching dashes
+  // call path: dashed route, a comet running it, flares at Protocol hops
   if (P) {
-    const t = (now || 0) / 40;
-    ctx.setLineDash([8 / k, 6 / k]); ctx.lineDashOffset = -t / k;
-    ctx.strokeStyle = C.path; ctx.lineWidth = 3.2 / k; ctx.lineCap = "round";
-    for (const e of P) {
-      const a = fnLevel ? npos(N[e.s]) : mods[N[e.s].m], b = fnLevel ? npos(N[e.d]) : mods[N[e.d].m];
-      ctx.beginPath(); ctx.moveTo(a.x, a.y);
-      const mx = (a.x + b.x) / 2 + (b.y - a.y) * 0.15, my = (a.y + b.y) / 2 - (b.x - a.x) * 0.15;
-      ctx.quadraticCurveTo(mx, my, b.x, b.y); ctx.stroke();
+    const pts = [P[0].s, ...P.map(e => e.d)].map(x => npos(N[x]));
+    ctx.setLineDash([8 / k, 6 / k]); ctx.lineDashOffset = fx ? -now / 40 / k : 0;
+    ctx.strokeStyle = C.path; ctx.lineWidth = 3.2 / k; ctx.lineCap = "round"; ctx.globalAlpha = fx ? 0.55 : 1;
+    P.forEach((e, j) => { const a = pts[j], b = pts[j + 1], c = ctrl(a, b, 0.15);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(c.x, c.y, b.x, b.y); ctx.stroke(); });
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    if (fx) {
+      const hopDur = 650, hops = P.length, cycle = hops * hopDur + 800, u = ((now - (state.pathT0 || 0)) % cycle) / hopDur;
+      if (u < hops) {
+        additive(true);
+        for (let j = 18; j >= 0; j--) {
+          const uu = u - j * 0.04; if (uu < 0) continue;
+          const h = Math.min(Math.floor(uu), hops - 1), s = uu - h, a = pts[h], b = pts[h + 1], p = qpt(a, ctrl(a, b, 0.15), b, s);
+          glow(p.x, p.y, (j === 0 ? 18 : 11 - j * 0.45) / k, C.path, (1 - j / 19) * (night ? 0.95 : 0.8));
+        }
+        const h = Math.floor(u), s = u - h;
+        if (P[h].kind === "dispatch" && s < 0.4) {
+          const a = pts[h], b = s / 0.4;
+          glow(a.x, a.y, (16 + 40 * b) / k, C.s7 || C.accent, (1 - b) * 0.9);
+          ring(a.x, a.y, (8 + 44 * b) / k, C.path, 2 / k, 1 - b);
+        }
+        additive(false);
+      }
     }
-    ctx.setLineDash([]);
-    [P[0].s, ...P.map(e => e.d)].forEach((x, j) => {
-      const p = fnLevel ? npos(N[x]) : mods[N[x].m], r = 9 / k;
+    pts.forEach((p, j) => {
+      const r = 9 / k; ctx.globalAlpha = 1;
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fillStyle = C.path; ctx.fill();
       ctx.fillStyle = "#fff"; ctx.font = `600 ${10 / k}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(String(j + 1), p.x, p.y + 0.5 / k);
@@ -529,39 +663,39 @@ function draw(now) {
   }
 
   // labels (screen space)
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalCompositeOperation = "source-over";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   const S = (x, y) => [x * k + view.tx, y * k + view.ty];
-  const label = (text, x, y, size, weight, color, halo = true) => {
+  const label = (text, x, y, size, weight, color, a = 1) => {
     ctx.font = `${weight} ${size}px system-ui, -apple-system, sans-serif`;
-    if (halo) { ctx.lineWidth = 3; ctx.strokeStyle = C.surface; ctx.globalAlpha = 0.9; ctx.strokeText(text, x, y); }
-    ctx.globalAlpha = 1; ctx.fillStyle = color; ctx.fillText(text, x, y);
+    ctx.lineWidth = 3; ctx.strokeStyle = C.surface; ctx.globalAlpha = 0.9 * a; ctx.strokeText(text, x, y);
+    ctx.globalAlpha = a; ctx.fillStyle = color; ctx.fillText(text, x, y);
   };
+  const free = (placed, box) => !placed.some(b => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1);
   if (k < 0.9 && !P) {                                     // package names over their clusters
     const cen = new Map();
     for (const m of ms) { const c = cen.get(m.group) || {x: 0, y: 0, n: 0, top: Infinity}; c.x += m.x; c.y += m.y; c.n++; c.top = Math.min(c.top, m.y - m.r); cen.set(m.group, c); }
     for (const [g, c] of cen) { const [sx, sy] = S(c.x / c.n, c.top); label(g, sx, sy - 12, 15, 700, C.ink); }
   }
-  if (!fnLevel) {
-    // biggest modules first; skip any label that would collide with one already placed
-    const placed = [];
+  if (f < 0.5) {
+    const placed = [], a = 1 - f * 2;
     ctx.font = "500 11px system-ui, -apple-system, sans-serif";
-    const order = ms.slice().sort((a, b) => (b.i === hotMod) - (a.i === hotMod) || b.r - a.r);
+    const order = ms.slice().sort((x, y) => (y.i === hotMod) - (x.i === hotMod) || y.r - x.r);
     for (const m of order) {
-      const [sx, sy] = S(m.x, m.y), rpx = m.r * k;
-      if (rpx < 9 && m.i !== hotMod) continue;
+      const [sx, sy] = S(m.x, m.y), rpx = m.r * k * (night ? 0.62 : 1);
+      if (m.r * k < 9 && m.i !== hotMod) continue;
       if (P && !m.members.some(x => pathNodes.has(x))) continue;
       if (sx < -80 || sx > W + 80 || sy < -20 || sy > H + 20) continue;
       const w = ctx.measureText(m.label).width + 6, box = {x0: sx - w / 2, x1: sx + w / 2, y0: sy + rpx + 2, y1: sy + rpx + 16};
-      if (m.i !== hotMod && placed.some(b => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
-      placed.push(box);
-      label(m.label, sx, sy + rpx + 9, 11, m.i === hotMod ? 700 : 500, C.ink);
+      if (m.i !== hotMod && !free(placed, box)) continue;
+      placed.push(box); label(m.label, sx, sy + rpx + 9, 11, m.i === hotMod ? 700 : 500, C.ink, a);
     }
   } else {
+    const a = (f - 0.5) * 2;
     for (const m of ms) {
       const [sx, sy] = S(m.x, m.y - m.r);
       if (sx < -100 || sx > W + 100 || sy < -20 || sy > H + 40) continue;
-      label(m.file.split("/").slice(-2).join("/"), sx, sy - 9, 11, 600, C.muted);
+      label(m.file.split("/").slice(-2).join("/"), sx, sy - 9, 11, 600, C.muted, a);
     }
     if (k >= 4) {
       const placed = [];
@@ -570,7 +704,7 @@ function draw(now) {
         const p = npos(N[x]), [sx, sy] = S(p.x, p.y), y = sy + dotR() * k + 8;
         if (sx < -60 || sx > W + 60 || sy < -10 || sy > H + 10) continue;
         const w = ctx.measureText(N[x].fn).width + 4, box = {x0: sx - w / 2, x1: sx + w / 2, y0: y - 6, y1: y + 6};
-        if (placed.some(b => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
+        if (!free(placed, box)) continue;
         placed.push(box); label(N[x].fn, sx, y, 10.5, 400, C.ink);
       }
     }
@@ -578,19 +712,67 @@ function draw(now) {
   if (P) {
     const placed = [];
     ctx.font = "700 12px system-ui, -apple-system, sans-serif";
-    [P[0].s, ...P.map(e => e.d)].forEach((x, j) => {
-      const p = fnLevel ? npos(N[x]) : mods[N[x].m], [sx, sy] = S(p.x, p.y), text = N[x].fn;
-      const w = ctx.measureText(text).width + 8;
+    [P[0].s, ...P.map(e => e.d)].forEach(x => {
+      const p = npos(N[x]), [sx, sy] = S(p.x, p.y), text = N[x].fn, w = ctx.measureText(text).width + 8;
       for (const dy of [-20, 22, -36, 38]) {
         const box = {x0: sx - w / 2, x1: sx + w / 2, y0: sy + dy - 8, y1: sy + dy + 8};
-        if (placed.some(b => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) continue;
+        if (!free(placed, box)) continue;
         placed.push(box); label(text, sx, sy + dy, 12, 700, C.ink); break;
       }
     });
   }
   const hn = state.hover ?? state.sel;
   if (fnLevel && hn != null && k < 4) { const p = npos(N[hn]), [sx, sy] = S(p.x, p.y); label(N[hn].name, sx, sy - 14, 12, 600, C.ink); }
+  if (D.live && live.cursor) {
+    const c = live.cursor, [sx, sy] = S(c.x, c.y);
+    ctx.textAlign = "left"; label("Claude", sx + 12, sy - 12, 11, 700, C.accent);
+  }
+  ctx.globalAlpha = 1;
   drawMini();
+}
+
+// ripple waves: reach spreading out one call level at a time
+const waves = [];
+function waveWalk(start, depth, ks) {
+  const out2 = [{k: start, d: 0, parent: null}], seen = new Set([start]); let frontier = [start];
+  for (let d = 1; d <= depth && frontier.length; d++) {
+    const next = [];
+    for (const c of frontier) for (const e of inc[c]) {
+      if (!ks.includes(e.kind) || seen.has(e.s)) continue;
+      seen.add(e.s); next.push(e.s); out2.push({k: e.s, d, parent: c});
+    }
+    frontier = next;
+  }
+  return out2;
+}
+function startWave(k, kind, ks, depth) {
+  let items = waveWalk(k, depth || (kind === "tests" ? D.depths.tests : D.depths.blast), ks || kinds());
+  if (kind === "impact") items = items.filter(it => !N[it.k].tf);
+  if (items.some(it => N[it.k].tf) && !state.mapTests) { state.mapTests = true; $("mapTests").checked = true; alpha = Math.max(alpha, 0.3); legend(); }
+  waves.length = 0; waves.push({t0: performance.now(), items, step: 420, kind});
+  dirty = true;
+  return items;
+}
+function drawWaves(now, on) {
+  const k = view.k;
+  for (const w of waves) {
+    const span = w.step * 7, age0 = FX.on ? now - w.t0 : 1e5, fade = !FX.on ? 0.8 : age0 < span + 7000 ? 1 : Math.max(0, 1 - (age0 - span - 7000) / 4000);
+    if (fade <= 0) continue;
+    additive(true);
+    for (const it of w.items) {
+      const n = N[it.k]; if (!on.has(n.m)) continue;
+      const t = age0 - it.d * w.step; if (t < 0) continue;
+      const p = npos(n), col = it.d === 0 ? C.ink : n.test ? (C.s3 || C.accent) : w.kind === "tests" ? C.accent : C.path;
+      if (it.parent != null) {
+        const q = npos(N[it.parent]); ctx.globalAlpha = fade * Math.min(1, t / 250) * 0.55;
+        ctx.strokeStyle = col; ctx.lineWidth = 1.3 / k; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+      }
+      if (t < 900) { const b = t / 900; ring(p.x, p.y, (4 + 26 * b) / k, col, 2 / k, (1 - b) * fade); glow(p.x, p.y, (14 + 12 * (1 - b)) / k, col, (1 - b) * 0.9 * fade); }
+      glow(p.x, p.y, (n.test ? 8 : 6) / k, col, 0.6 * fade);
+    }
+    additive(false);
+  }
+  ctx.globalAlpha = 1;
 }
 function drawMini() {
   const ms = visMods(); if (!ms.length) return;
@@ -600,6 +782,7 @@ function drawMini() {
   mini.map = {s, ox, oy};
   mctx.setTransform(DPR, 0, 0, DPR, 0, 0); mctx.clearRect(0, 0, w, h);
   for (const m of ms) { mctx.beginPath(); mctx.arc(m.x * s + ox, m.y * s + oy, Math.max(1.5, m.r * s), 0, Math.PI * 2); mctx.fillStyle = modColor(m); mctx.fill(); }
+  if (D.live && live.cursor) { mctx.beginPath(); mctx.arc(live.cursor.x * s + ox, live.cursor.y * s + oy, 3.5, 0, Math.PI * 2); mctx.fillStyle = C.accent; mctx.fill(); }
   const x0 = (-view.tx / view.k) * s + ox, y0 = (-view.ty / view.k) * s + oy;
   mctx.strokeStyle = C.ink; mctx.lineWidth = 1.5; mctx.strokeRect(x0, y0, W / view.k * s, H / view.k * s);
 }
@@ -617,7 +800,7 @@ function loop(now) {
       view.tx = fly.from.tx + (fly.to.tx - fly.from.tx) * e; view.ty = fly.from.ty + (fly.to.ty - fly.from.ty) * e;
       if (t >= 1) fly = null; dirty = true;
     }
-    if (dirty || state.path || liveBusy(now)) { draw(now); dirty = false; }
+    if (dirty || FX.on || state.path || waves.length || liveBusy(now)) { draw(now); dirty = false; }
   }
   requestAnimationFrame(loop);
 }
@@ -768,7 +951,8 @@ function side() {
     `<div class="stat"><b class="${untested(n) ? "warn" : ""}">${n.tests}</b><span>tests reach it</span></div></div>`;
   h += `<div class="actions">` + (state.mode !== "focus" || k !== state.focus ? `<button data-focus="${k}">Focus view</button>` : "") +
     (state.mode !== "map" ? `<button data-show="${k}">Show on map</button>` : "") +
-    `<button data-from="${k}">Path from here</button><button data-to="${k}">Path to here</button></div>`;
+    `<button data-from="${k}">Path from here</button><button data-to="${k}">Path to here</button>` +
+    (n.tf ? "" : `<button data-wave="impact:${k}">Impact ripple</button><button data-wave="tests:${k}">Test ripple</button>`) + `</div>`;
   const callers = inc[k].filter(e => ks.includes(e.kind)).sort((a, b) => (N[a.s].test - N[b.s].test) || N[a.s].file.localeCompare(N[b.s].file) || a.line - b.line);
   h += edgeRows(callers.filter(e => !N[e.s].test), e => e.s, "Called by");
   h += edgeRows(out[k].filter(e => ks.includes(e.kind)).sort((a, b) => a.line - b.line), e => e.d, "Calls");
@@ -933,7 +1117,7 @@ function runPath() {
   if (!P) P = findPath(a.node, b.node, WITH_REFS);
   if (!P) { state.path = null; side(); toast(`No call path from ${N[a.node].fn} to ${N[b.node].fn}`); return; }
   if (P.some(e => N[e.s].tf || N[e.d].tf) && !state.mapTests) { state.mapTests = true; $("mapTests").checked = true; }
-  state.path = P; state.sel = null; state.selMod = null;
+  setPath(P); waves.length = 0; state.sel = null; state.selMod = null;
   if (state.mode !== "path") setMode("path");
   userMoved = true;
   const pts = [P[0].s, ...P.map(e => e.d)].map(x => ({...npos(N[x]), r: 20}));
@@ -942,7 +1126,7 @@ function runPath() {
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.addEventListener("click", ev => {
-  const t = ev.target.closest("[data-pick],[data-focus],[data-show],[data-from],[data-to],[data-zoom],[data-mod],[data-copy]");
+  const t = ev.target.closest("[data-pick],[data-focus],[data-show],[data-from],[data-to],[data-zoom],[data-mod],[data-copy],[data-wave]");
   if (!t) return;
   ev.preventDefault();
   const d = t.dataset;
@@ -953,6 +1137,12 @@ document.addEventListener("click", ev => {
   else if (d.to) { $("to").value = N[+d.to].name; setMode("path"); if ($("from").value) runPath(); else $("from").focus(); }
   else if (d.zoom) { const m = mods[+d.zoom]; userMoved = true; fitTo([{x: m.x, y: m.y, r: m.r * 1.15}], 12, true); }
   else if (d.mod) { state.selMod = +d.mod; state.sel = null; const m = mods[+d.mod]; userMoved = true; fitTo([{x: m.x, y: m.y, r: m.r * 4}], 3, true); side(); }
+  else if (d.wave) {
+    const [kind, k] = d.wave.split(":");
+    if (state.mode !== "map") setMode("map");
+    state.path = null; const items = startWave(+k, kind);
+    userMoved = true; fitTo(items.map(it => ({...npos(N[it.k]), r: 10})), 3, true);
+  }
   else if (d.copy != null) navigator.clipboard.writeText(t.dataset.copy).then(() => { t.textContent = "Copied"; setTimeout(() => t.textContent = "Copy", 1200); });
 });
 
@@ -979,26 +1169,30 @@ $("refs").onchange = e => { state.refs = e.target.checked; if (state.mode === "f
 $("color").onchange = e => { state.color = e.target.value; legend(); dirty = true; };
 $("mapTests").onchange = e => { state.mapTests = e.target.checked; alpha = Math.max(alpha, 0.6); userMoved = false; legend(); dirty = true; };
 $("back").onclick = () => { if (state.hist.length) { state.focus = state.hist.pop(); state.sel = null; drawFocus(); side(); } };
-$("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+const THEMES = ["light", "dark", "night"];
+$("theme").onclick = () => setTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme) + 1) % 3]);
+function setFx(v) { FX.on = v; $("fxBtn").classList.toggle("on", v); dirty = true; }
+$("fxBtn").onclick = () => setFx(!FX.on);
 document.addEventListener("keydown", e => {
   const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
-  if (e.key === "Escape") { if (typing) document.activeElement.blur(); state.sel = state.selMod = null; if (state.mode === "path") state.path = null; side(); dirty = true; return; }
+  if (e.key === "Escape") { if (typing) document.activeElement.blur(); state.sel = state.selMod = null; if (state.mode === "path") state.path = null; waves.length = 0; if (D.live) live.hl = new Set(); side(); dirty = true; return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); $("search").focus(); }
   else if (e.key === "1") setMode("map"); else if (e.key === "2") setMode("focus"); else if (e.key === "3") setMode("path");
-  else if (e.key === "t") $("theme").click(); else if (e.key === "f" && D.live) setFollow(!live.follow);
+  else if (e.key === "t") $("theme").click(); else if (e.key === "e") setFx(!FX.on); else if (e.key === "f" && D.live) setFollow(!live.follow);
   else if (e.key === "+" || e.key === "=") $("zin").click(); else if (e.key === "-") $("zout").click(); else if (e.key === "0") $("zfit").click();
 });
 new ResizeObserver(() => { resize(); if (!userMoved && alpha === 0) fitTo(visMods(), 1.2); }).observe($("stage"));
 
 // ------------------------------------------------------------------ live: what Claude is doing
-const live = {follow: true, cursor: null, trail: [], fx: [], feed: [], visited: new Set(), edited: new Set(), hl: new Set(), connected: false};
+const live = {follow: true, cursor: null, tail: [], trail: [], fx: [], sparks: [], feed: [], visited: new Set(), edited: new Set(),
+  hl: new Set(), connected: false, log: [], pos: -1, replaying: false, timer: null, pending: 0};
 const LIVE_PULSE = 1600;
 function liveBusy(now) {
   if (!D.live) return false;
   live.fx = live.fx.filter(f => now - f.t0 < LIVE_PULSE);
   const c = live.cursor;
-  return live.fx.length > 0 || (c && Math.hypot(c.x - c.gx, c.y - c.gy) > 0.3) || live.edited.size > 0;
+  return live.fx.length > 0 || live.sparks.length > 0 || (c && Math.hypot(c.x - c.gx, c.y - c.gy) > 0.3) || live.edited.size > 0;
 }
 function setFollow(v) { live.follow = v; $("followBtn").classList.toggle("on", v); $("followBtn").textContent = v ? "◎ Follow" : "○ Follow"; }
 function nodeAt(file, line) {
@@ -1011,8 +1205,7 @@ function resolveTarget(ev) {
   if (ev.type === "tool" && ev.file) {
     const mi = modOf.get(ev.file); if (mi == null) return null;
     const line = ev.line || (ev.lines && ev.lines[0]);
-    const k = line ? nodeAt(ev.file, line) : null;
-    return {mod: mi, node: k};
+    return {mod: mi, node: line ? nodeAt(ev.file, line) : null};
   }
   if (ev.type === "query") {
     const t = (ev.targets || []).map(n => n && byName.get(n)).filter(Boolean)[0];
@@ -1020,10 +1213,7 @@ function resolveTarget(ev) {
   }
   return null;
 }
-function targetPos(t) {
-  if (t.node != null) return npos(N[t.node]);
-  const m = mods[t.mod]; return {x: m.x, y: m.y};
-}
+function targetPos(t) { if (t.node != null) return npos(N[t.node]); const m = mods[t.mod]; return {x: m.x, y: m.y}; }
 function verb(ev) {
   if (ev.type === "query") return ["?", "Asked", `codegraph ${ev.cmd} ${(ev.args || []).join(" → ")}`];
   const f = ev.file ? ev.file.split("/").slice(-2).join("/") : "";
@@ -1036,57 +1226,72 @@ function verb(ev) {
     default: return ["·", ev.tool || ev.type, f];
   }
 }
+const isEditEv = ev => ev.type === "tool" && /Edit|Write/.test(ev.tool || "");
+function evColor(ev) { return ev.type === "query" ? C.ink : isEditEv(ev) ? C.path : ev.tool === "Read" ? C.accent : C.muted; }
+function spawnSparks(t) {
+  const p = targetPos(t), now = performance.now(), cols = [C.path, C.s4 || C.path, "#ffffff"];
+  for (let j = 0; j < 34; j++) {
+    const a = Math.random() * Math.PI * 2, sp = (0.06 + Math.random() * 0.2) / view.k;
+    live.sparks.push({x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t0: now, life: 700 + Math.random() * 600, col: cols[j % 3]});
+  }
+}
 function applyEvent(ev, animate) {
   const t = resolveTarget(ev), now = performance.now();
   live.feed.unshift({ev, t, at: (ev.t || Date.now() / 1000) * 1000});
   live.feed = live.feed.slice(0, 40);
+  live.framed = false;
   if (t) {
     const m = mods[t.mod];
     if (m.tf && !state.mapTests) { state.mapTests = true; $("mapTests").checked = true; alpha = Math.max(alpha, 0.3); legend(); }
     live.visited.add(t.mod);
-    const isEdit = ev.type === "tool" && /Edit|Write/.test(ev.tool);
-    if (isEdit) {
+    if (isEditEv(ev)) {
       const lines = ev.lines || (ev.line ? [ev.line] : []);
       const ks = lines.map(l => nodeAt(ev.file, l)).filter(k => k != null);
       if (ks.length) ks.forEach(k => live.edited.add(k)); else live.edited.add("m" + t.mod);
+      if (animate && FX.on) spawnSparks(t);
     }
     const p = targetPos(t);
     live.trail.push({mod: t.mod, node: t.node}); live.trail = live.trail.slice(-14);
-    if (!live.cursor || !animate) live.cursor = {x: p.x, y: p.y, gx: p.x, gy: p.y, t};
+    if (!live.cursor || !animate) { live.cursor = {x: p.x, y: p.y, gx: p.x, gy: p.y, t}; live.tail = []; }
     else Object.assign(live.cursor, {gx: p.x, gy: p.y, t});
-    if (animate) live.fx.push({t, kind: isEdit ? "edit" : ev.type === "query" ? "query" : "read", t0: now});
+    if (animate) live.fx.push({t, kind: isEditEv(ev) ? "edit" : ev.type === "query" ? "query" : "read", t0: now});
   }
-  live.framed = false;
   if (ev.type === "query") applyQuery(ev, t, animate);
   if (animate && t && live.follow && state.mode !== "focus" && !live.framed) followTo(t);
   if (animate) { renderFeed(true); dirty = true; }
 }
+function framePoints(pts, maxK) {
+  if (!live.follow || state.mode === "focus" || !pts.length) return;
+  const b = bounds(pts), k = Math.min(maxK, (W - 120) / Math.max(b.x1 - b.x0, 1), (H - 160) / Math.max(b.y1 - b.y0, 1));
+  flyTo({k, tx: W / 2 - (b.x0 + b.x1) / 2 * k, ty: (H - 40) / 2 - (b.y0 + b.y1) / 2 * k});
+  live.framed = true;
+}
+function setPath(P) { state.path = P; state.pathT0 = performance.now(); }
 function applyQuery(ev, t, animate) {
   const ks = ev.refs ? WITH_REFS : CALLS, tg = (ev.targets || []).map(n => n && byName.get(n));
   live.hl = new Set();
   if (ev.cmd === "trace" && tg[0] && tg[1] && tg[0].node != null && tg[1].node != null) {
     const P = findPath(tg[0].node, tg[1].node, ks, ev.depth || 16);
     if (P && animate) {
-      state.path = P; if (state.mode === "path") side();
-      if (live.follow && state.mode !== "focus") {
-        const pts = [P[0].s, ...P.map(e => e.d)].map(x => ({...npos(N[x]), r: 20}));
-        const b = bounds(pts), k = Math.min(6, (W - 120) / Math.max(b.x1 - b.x0, 1), (H - 160) / Math.max(b.y1 - b.y0, 1));
-        flyTo({k, tx: W / 2 - (b.x0 + b.x1) / 2 * k, ty: (H - 40) / 2 - (b.y0 + b.y1) / 2 * k});
-        live.framed = true;
-      }
+      setPath(P); waves.length = 0; if (state.mode === "path") side();
+      framePoints([P[0].s, ...P.map(e => e.d)].map(x => ({...npos(N[x]), r: 20})), 6);
     }
     return;
   }
   if (!t || t.node == null) return;
   const k = t.node;
+  if (animate && state.path) state.path = null;
   if (ev.cmd === "callers") inc[k].filter(e => ks.includes(e.kind)).forEach(e => live.hl.add(e.s));
   else if (ev.cmd === "callees") out[k].filter(e => ks.includes(e.kind)).forEach(e => live.hl.add(e.d));
   else if (ev.cmd === "impact" || ev.cmd === "tests-for") {
-    const r = walk(k, -1, ev.depth || (ev.cmd === "impact" ? 4 : 6), ks, false);
-    for (const x of r.keys()) if (x !== k && (ev.cmd === "impact" ? !N[x].tf : N[x].test)) live.hl.add(x);
-    if (ev.cmd === "tests-for" && [...live.hl].some(x => N[x].tf) && !state.mapTests) { state.mapTests = true; $("mapTests").checked = true; alpha = Math.max(alpha, 0.3); }
+    const kind = ev.cmd === "impact" ? "impact" : "tests";
+    if (animate) {
+      const items = startWave(k, kind, ks, ev.depth);
+      framePoints(items.map(it => ({...npos(N[it.k]), r: 10})), 3);
+    }
+    const r = walk(k, -1, ev.depth || (kind === "impact" ? 4 : 6), ks, false);
+    for (const x of r.keys()) if (x !== k && (kind === "impact" ? !N[x].tf : N[x].test)) live.hl.add(x);
   }
-  if (animate && state.path && ev.cmd !== "trace") state.path = null;
 }
 function followTo(t) {
   const p = targetPos(t), k = view.k;
@@ -1108,50 +1313,129 @@ $("feedList").addEventListener("click", e => {
   const li = e.target.closest("[data-feed]"); if (!li) return;
   const f = live.feed[+li.dataset.feed]; if (!f || !f.t) return;
   if (state.mode === "focus") setMode("map");
+  setFollow(false);
   if (f.t.node != null) { pick(f.t.node); showOnMap(f.t.node); } else { const m = mods[f.t.mod]; state.selMod = m.i; userMoved = true; fitTo([{x: m.x, y: m.y, r: m.r * 1.2}], 10, true); side(); }
 });
-function ring(x, y, r, color, width, a) { ctx.globalAlpha = a; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); }
-function drawLive(now, fnLevel, on) {
+function drawLive(now, f, on) {
   if (!D.live) return;
-  const k = view.k;
-  for (const mi of live.visited) { const m = mods[mi]; if (on.has(mi)) ring(m.x, m.y, m.r + 3 / k, C.accent, 1.5 / k, 0.45); }
-  for (const x of live.hl) { const n = N[x]; if (!on.has(n.m)) continue;
+  const k = view.k, fnLevel = f >= 0.5;
+  for (const mi of live.visited) { const m = mods[mi]; if (on.has(mi)) ring(m.x, m.y, m.r + 3 / k, C.accent, 1.5 / k, 0.4); }
+  for (const x of live.hl) {
+    const n = N[x]; if (!on.has(n.m)) continue;
     if (fnLevel) { const p = npos(n); ring(p.x, p.y, dotR() + 3 / k, C.ink, 1.6 / k, 0.9); }
-    else { const m = mods[n.m]; ring(m.x, m.y, m.r + 6 / k, C.ink, 1.2 / k, 0.35); } }
+    else { const m = mods[n.m]; ring(m.x, m.y, m.r + 6 / k, C.ink, 1.2 / k, 0.35); }
+  }
   const blink = 0.55 + 0.45 * Math.sin(now / 260);
+  additive(true);
   for (const x of live.edited) {
     if (typeof x === "string") { const m = mods[+x.slice(1)]; ring(m.x, m.y, m.r + 2 / k, C.path, 3 / k, blink); continue; }
     const n = N[x]; if (!on.has(n.m)) continue;
-    if (fnLevel) { const p = npos(n); ring(p.x, p.y, dotR() + 4 / k, C.path, 2.5 / k, blink); }
-    else { const m = mods[n.m]; ring(m.x, m.y, m.r + 2 / k, C.path, 3 / k, blink); }
+    const p = fnLevel ? npos(n) : mods[n.m];
+    if (fnLevel) { ring(p.x, p.y, dotR() + 4 / k, C.path, 2.5 / k, blink); glow(p.x, p.y, 14 / k, C.path, blink * 0.7); }
+    else ring(p.x, p.y, mods[n.m].r + 2 / k, C.path, 3 / k, blink);
   }
-  // trail
+  additive(false);
+  // trail between visited places
   const pts = live.trail.filter(t => on.has(t.mod)).map(targetPos);
   if (pts.length > 1) {
     ctx.setLineDash([4 / k, 5 / k]); ctx.lineWidth = 1.6 / k; ctx.strokeStyle = C.accent;
-    for (let j = 1; j < pts.length; j++) { ctx.globalAlpha = 0.12 + 0.6 * j / pts.length;
-      ctx.beginPath(); ctx.moveTo(pts[j - 1].x, pts[j - 1].y); ctx.lineTo(pts[j].x, pts[j].y); ctx.stroke(); }
+    for (let j = 1; j < pts.length; j++) {
+      ctx.globalAlpha = 0.12 + 0.6 * j / pts.length;
+      ctx.beginPath(); ctx.moveTo(pts[j - 1].x, pts[j - 1].y); ctx.lineTo(pts[j].x, pts[j].y); ctx.stroke();
+    }
     ctx.setLineDash([]);
   }
+  additive(true);
   // pulses
-  for (const f of live.fx) {
-    const a = (now - f.t0) / LIVE_PULSE, p = targetPos(f.t), col = f.kind === "edit" ? C.path : f.kind === "query" ? C.ink : C.accent;
-    for (const off of [0, 0.3]) { const b = a - off; if (b < 0 || b > 1) continue;
-      ring(p.x, p.y, (6 + 46 * b) / k, col, 2.5 / k, (1 - b) * 0.9); }
+  for (const fx of live.fx) {
+    const a = (now - fx.t0) / LIVE_PULSE, p = targetPos(fx.t), col = fx.kind === "edit" ? C.path : fx.kind === "query" ? C.ink : C.accent;
+    for (const off of [0, 0.3]) { const b = a - off; if (b < 0 || b > 1) continue; ring(p.x, p.y, (6 + 46 * b) / k, col, 2.5 / k, (1 - b) * 0.9); }
   }
-  // cursor glides toward its goal
+  // sparks from edits
+  live.sparks = live.sparks.filter(s => now - s.t0 < s.life);
+  for (const s of live.sparks) {
+    const age = now - s.t0, e = 1 - Math.exp(-age / 220);
+    glow(s.x + s.vx * 220 * e, s.y + s.vy * 220 * e, 5 / k, s.col, 1 - age / s.life);
+  }
+  // the Claude comet
   const c = live.cursor;
   if (c) {
-    c.x += (c.gx - c.x) * 0.14; c.y += (c.gy - c.y) * 0.14;
-    ctx.globalAlpha = 1; ctx.save(); ctx.shadowColor = C.accent; ctx.shadowBlur = 18;
-    ctx.beginPath(); ctx.arc(c.x, c.y, 6.5 / k, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill(); ctx.restore();
-    ctx.beginPath(); ctx.arc(c.x, c.y, 2.6 / k, 0, Math.PI * 2); ctx.fillStyle = C.surface; ctx.fill();
-    ctx.font = `600 ${11 / k}px system-ui, sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-    const tx = c.x + 10 / k, ty = c.y - 10 / k;
-    ctx.lineWidth = 3 / k; ctx.strokeStyle = C.surface; ctx.strokeText("Claude", tx, ty); ctx.fillStyle = C.accent; ctx.fillText("Claude", tx, ty);
+    c.x += (c.gx - c.x) * 0.12; c.y += (c.gy - c.y) * 0.12;
+    const last = live.tail[live.tail.length - 1];
+    if (!last || Math.hypot(last.x - c.x, last.y - c.y) > 0.6 / k) live.tail.push({x: c.x, y: c.y});
+    else if (live.tail.length) live.tail.shift();
+    if (live.tail.length > 30) live.tail.shift();
+    live.tail.forEach((p, j) => glow(p.x, p.y, (3 + 9 * j / live.tail.length) / k, C.accent, 0.08 + 0.55 * j / live.tail.length));
+    const beat = FX.on ? 1 + 0.15 * Math.sin(now / 220) : 1;
+    glow(c.x, c.y, 24 * beat / k, C.accent, 0.9);
+    additive(false);
+    ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(c.x, c.y, 4.5 / k, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
+    ctx.beginPath(); ctx.arc(c.x, c.y, 2 / k, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
   }
+  additive(false);
   ctx.globalAlpha = 1;
 }
+
+// session replay: every event is kept; scrub or play it back as a time-lapse
+function resetLive() {
+  Object.assign(live, {cursor: null, tail: [], trail: [], fx: [], sparks: [], feed: [], visited: new Set(), edited: new Set(), hl: new Set()});
+  state.path = null; waves.length = 0;
+}
+function logEvent(ev) {
+  live.log.push(ev);
+  if (live.log.length > 1000) { live.log.shift(); live.pos = Math.max(-1, live.pos - 1); }
+  if (live.replaying) live.pending++;
+  else { live.pos = live.log.length - 1; applyEvent(ev, true); }
+  renderTimeline();
+}
+function seek(i, animateLast = true) {
+  stopPlay();
+  i = Math.max(-1, Math.min(i, live.log.length - 1));
+  resetLive();
+  for (let j = 0; j < i; j++) applyEvent(live.log[j], false);
+  if (i >= 0) applyEvent(live.log[i], animateLast);
+  live.pos = i; live.replaying = i < live.log.length - 1;
+  if (!live.replaying) live.pending = 0;
+  renderFeed(false); renderTimeline(); dirty = true;
+}
+function stopPlay() { clearTimeout(live.timer); live.timer = null; $("tlPlay").textContent = "▶"; }
+function play() {
+  if (live.timer) { stopPlay(); return; }
+  if (!live.log.length) return;
+  if (live.pos >= live.log.length - 1) { resetLive(); live.pos = -1; renderFeed(false); }
+  live.replaying = true; $("tlPlay").textContent = "❚❚";
+  const step = () => {
+    const next = live.pos + 1;
+    if (next >= live.log.length) { stopPlay(); live.replaying = false; live.pending = 0; renderTimeline(); return; }
+    applyEvent(live.log[next], true); live.pos = next; renderTimeline();
+    live.timer = setTimeout(step, 1300 / +$("tlSpeed").value);
+  };
+  step();
+}
+function renderTimeline() {
+  if (!D.live) return;
+  const n = live.log.length, T = $("tlTicks");
+  if (+T.dataset.n !== n) {
+    T.dataset.n = n;
+    T.innerHTML = live.log.map((ev, i) => `<i style="left:${n > 1 ? i / (n - 1) * 100 : 50}%;background:${evColor(ev)}"></i>`).join("");
+  }
+  $("tlHead").style.left = (n > 1 ? Math.max(0, live.pos) / (n - 1) * 100 : 50) + "%";
+  $("tlHead").style.display = n ? "" : "none";
+  const ev = live.log[live.pos];
+  $("tlInfo").textContent = !n ? "no activity yet" : `${live.pos + 1} / ${n}` + (ev && ev.t ? " · " + new Date(ev.t * 1000).toLocaleTimeString() : "");
+  $("tlLive").classList.toggle("on", !live.replaying);
+  $("liveSt").textContent = live.replaying ? "replaying" : live.connected ? "live" : "reconnecting…";
+  $("tlLive").textContent = live.replaying ? `● Live${live.pending ? " (" + live.pending + " new)" : ""}` : "● Live";
+}
+(() => {
+  const track = $("tlTrack"); let down = false;
+  const at = e => { const r = track.getBoundingClientRect(), n = live.log.length; return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (n - 1)); };
+  track.addEventListener("pointerdown", e => { if (!live.log.length) return; down = true; track.setPointerCapture(e.pointerId); seek(at(e)); });
+  track.addEventListener("pointermove", e => { if (down) { const i = at(e); if (i !== live.pos) seek(i, false); } });
+  track.addEventListener("pointerup", () => { down = false; });
+  $("tlPlay").onclick = play;
+  $("tlLive").onclick = () => seek(live.log.length - 1, false);
+})();
 function saveForReload() {
   try {
     sessionStorage.setItem("codegraph-live", JSON.stringify({view, mode: state.mode, color: state.color, mapTests: state.mapTests,
@@ -1178,13 +1462,18 @@ function connectLive() {
   es.onmessage = msg => {
     const ev = JSON.parse(msg.data);
     if (ev.type === "hello") {
-      if (first) { (ev.history || []).forEach(h => applyEvent(h, false)); renderFeed(false); dirty = true; first = false; }
+      if (first) {
+        live.log = (ev.history || []).slice(); resetLive();
+        live.log.forEach(h => applyEvent(h, false)); live.pos = live.log.length - 1;
+        renderFeed(false); renderTimeline(); dirty = true; first = false;
+      }
       return;
     }
     if (ev.type === "reload") { saveForReload(); location.reload(); return; }
-    applyEvent(ev, true);
+    logEvent(ev);
   };
   setInterval(() => renderFeed(false), 5000);
+  renderTimeline();
 }
 document.querySelector("#feed .hd").onclick = () => $("feed").classList.toggle("min");
 $("followBtn").onclick = () => { setFollow(!live.follow); if (live.follow && live.cursor && live.cursor.t) followTo(live.cursor.t); };
