@@ -8,6 +8,8 @@
   codegraph tests-for NAME [--depth N]
   codegraph trace FROM TO
   codegraph subclasses NAME
+  codegraph view NAME [--open]
+  codegraph agent-instructions
 
 The index lives in DIR/.codegraph/index.json and is rebuilt automatically
 when any scanned .py file is newer than it.
@@ -20,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import indexer
+from . import indexer, view
 from .query import Graph
 
 
@@ -28,22 +30,46 @@ def _index_path(root: Path) -> Path:
     return root / ".codegraph" / "index.json"
 
 
-def _stale(root: Path, idx: Path) -> bool:
+def _paths(root: Path, cli_paths: str | None) -> list[str] | None:
+    if cli_paths:
+        return [x.strip() for x in cli_paths.split(",") if x.strip()]
+    return indexer.configured_paths(root)
+
+
+def _stale(root: Path, idx: Path, paths: list[str] | None, files: list[Path]) -> bool:
     if not idx.exists():
         return True
     built = idx.stat().st_mtime
-    return any(p.stat().st_mtime > built for p in indexer._iter_files(root))
+    if any(p.stat().st_mtime > built for p in files):
+        return True
+    meta = idx.with_name("meta.json")
+    if not meta.exists():
+        return True
+    m = json.loads(meta.read_text())
+    return (m.get("version") != indexer.INDEX_VERSION or m.get("paths") != paths
+            or m.get("files") != [p.relative_to(root).as_posix() for p in files])
 
 
-def load(root: Path, force: bool = False) -> tuple[Graph, str]:
+def load(root: Path, force: bool = False, cli_paths: str | None = None) -> tuple[Graph, str]:
     idx = _index_path(root)
+    paths = _paths(root, cli_paths)
+    files = list(indexer._iter_files(root, paths))
     note = ""
-    if force or _stale(root, idx):
+    if force or _stale(root, idx, paths, files):
         t = time.time()
-        ix = indexer.build(root, root / ".codegraph" / "files.json")
+        ix = indexer.build(root, root / ".codegraph" / "files.json", paths)
         idx.parent.mkdir(parents=True, exist_ok=True)
         idx.write_text(json.dumps(ix.to_json()))
-        note = f"(index rebuilt: {len(ix.defs)} defs, {len(ix.edges)} edges, {time.time() - t:.1f}s)"
+        idx.with_name("meta.json").write_text(json.dumps({
+            "version": indexer.INDEX_VERSION, "paths": paths,
+            "files": [p.relative_to(root).as_posix() for p in files]}))
+        gi = idx.parent / ".gitignore"
+        if not gi.exists():
+            gi.write_text("*\n")
+        note = (f"(index rebuilt: {len(files)} files, {len(ix.defs)} defs, {len(ix.edges)} edges, "
+                f"{time.time() - t:.1f}s)")
+        if not files:
+            note += "\nNo .py files found. Pass --paths or set [tool.codegraph] paths in pyproject.toml."
     else:
         ix = indexer.Index.from_json(json.loads(idx.read_text()))
     return Graph(ix), note
@@ -52,6 +78,8 @@ def load(root: Path, force: bool = False) -> tuple[Graph, str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="codegraph")
     ap.add_argument("--root", default=".")
+    ap.add_argument("--paths", help="comma-separated folders/files to scan (default: "
+                    "[tool.codegraph] paths in pyproject.toml, else the whole root)")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--limit", type=int, default=25, help="max lines listed")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -69,13 +97,21 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--depth", type=int, default=4 if c == "impact" else 6)
         p.add_argument("--refs", action="store_true",
                        help="also walk through functions passed as values (wider, less precise)")
+    p = sub.add_parser("view", help="write an HTML call map around a function")
+    p.add_argument("name")
+    p.add_argument("--out", help="output file (default .codegraph/view-NAME.html)")
+    p.add_argument("--open", action="store_true", help="open it in the browser")
+    sub.add_parser("agent-instructions", help="print a CLAUDE.md / AGENTS.md snippet")
     p = sub.add_parser("trace")
     p.add_argument("src")
     p.add_argument("dst")
     p.add_argument("--depth", type=int, default=8)
     a = ap.parse_args(argv)
     root = Path(a.root).resolve()
-    g, note = load(root, force=a.cmd == "build")
+    if a.cmd == "agent-instructions":
+        print(AGENT_SNIPPET)
+        return 0
+    g, note = load(root, force=a.cmd == "build", cli_paths=a.paths)
     g.follow_refs = getattr(a, "refs", False)
     if a.cmd == "build":
         print(note)
@@ -88,11 +124,45 @@ def main(argv: list[str] | None = None) -> int:
         "tests-for": lambda: g.tests_for(a.name, a.depth, a.limit),
         "trace": lambda: g.trace(a.src, a.dst, a.depth),
         "subclasses": lambda: g.subclasses(a.name, a.limit),
+        "view": lambda: _view(g, root, a),
     }[a.cmd]()
     print(out)
     if note:
         print(note, file=sys.stderr)
     return 0
+
+
+def _view(g: Graph, root: Path, a) -> str:
+    did, err = g._one(a.name)
+    if err:
+        return err
+    out = Path(a.out) if a.out else root / ".codegraph" / f"view-{g.defs[did].name}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(view.render(g, did, root))
+    if a.open:
+        import webbrowser
+        webbrowser.open(out.resolve().as_uri())
+    return f"Wrote {out}"
+
+
+AGENT_SNIPPET = """\
+## Code navigation (codegraph)
+
+This repo has `codegraph`, a call graph of the Python code. Prefer it to grep
+when the question is about who calls what:
+
+- `codegraph callers NAME [--tests]`: direct callers, with exact totals.
+- `codegraph trace FROM TO`: the call path between two functions, including
+  calls through Protocols.
+- `codegraph impact NAME`: what a change to NAME can affect (functions, API
+  routes, tests).
+- `codegraph tests-for NAME`: the tests that can reach NAME, plus a pytest
+  command. Run these after changing NAME instead of guessing.
+
+NAME can be `func`, `Class.method` or `path.py:Class.method`. Answers list
+exact totals; `--limit N` shows more lines. The graph is static: calls through
+getattr, untyped parameters and monkeypatching are not seen, so confirm in the
+source before deleting or renaming anything."""
 
 
 if __name__ == "__main__":

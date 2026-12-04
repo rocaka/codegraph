@@ -130,3 +130,90 @@ def test_output_states_exact_totals(graph):
 
 def test_ambiguous_name_lists_candidates(graph):
     assert "ambiguous" in graph.callers("fetch", 25, False)
+
+
+# ------------------------------------------------------- layout and CLI
+
+import json
+import re
+
+from codegraph import cli, view
+from codegraph.indexer import is_test_file
+
+
+@pytest.mark.parametrize("rel,expected", [
+    ("tests/test_a.py", True), ("pkg/tests/helpers.py", True), ("test_a.py", True),
+    ("pkg/a_test.py", True), ("conftest.py", True), ("pkg/testing.py", False),
+    ("src/app/contest.py", False),
+])
+def test_test_file_detection(rel, expected):
+    assert is_test_file(rel) is expected
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(textwrap.dedent(text))
+
+
+FLAT = {
+    "mypkg/__init__.py": "",
+    "mypkg/core.py": "def helper():\n    return 1\n\ndef run():\n    return helper()\n",
+    "mypkg/test_core.py": "from mypkg.core import run\n\ndef test_run():\n    run()\n",
+    ".venv/lib/x.py": "def helper():\n    pass\n",
+    "venv2/pyvenv.cfg": "",
+    "venv2/lib/y.py": "def helper():\n    pass\n",
+    "docs/conf.py": "project = 'x'\n",
+}
+
+
+def test_flat_layout_is_detected_and_virtualenvs_skipped(tmp_path, capsys):
+    _write(tmp_path, FLAT)
+    assert cli.main(["--root", str(tmp_path), "callers", "helper"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("helper (mypkg/core.py:1): 1 production caller(s)")
+    cli.main(["--root", str(tmp_path), "tests-for", "helper"])
+    assert "1 test(s) in 1 file(s)" in capsys.readouterr().out
+
+
+def test_paths_option_and_pyproject_limit_the_scan(tmp_path, capsys):
+    _write(tmp_path, FLAT)
+    cli.main(["--root", str(tmp_path), "--paths", "docs", "find", "helper"])
+    assert capsys.readouterr().out.startswith("0 definition(s)")
+    (tmp_path / "pyproject.toml").write_text('[tool.codegraph]\npaths = ["mypkg"]\n')
+    cli.main(["--root", str(tmp_path), "find", "helper"])
+    assert capsys.readouterr().out.startswith("1 definition(s)")
+
+
+def test_index_rebuilds_when_a_file_is_deleted(tmp_path, capsys):
+    _write(tmp_path, FLAT)
+    cli.main(["--root", str(tmp_path), "find", "test_run"])
+    assert capsys.readouterr().out.startswith("1 definition(s)")
+    (tmp_path / "mypkg/test_core.py").unlink()
+    cli.main(["--root", str(tmp_path), "find", "test_run"])
+    assert capsys.readouterr().out.startswith("0 definition(s)")
+
+
+def test_view_writes_self_contained_html(tmp_path, capsys):
+    _write(tmp_path, FLAT)
+    out = tmp_path / "v.html"
+    cli.main(["--root", str(tmp_path), "view", "helper", "--out", str(out)])
+    page = out.read_text()
+    assert "<script src" not in page and "http" not in page.split("<script")[0].replace("http-equiv", "")
+    data = json.loads(re.search(r'id="data">(.*?)</script>', page, re.S).group(1))
+    names = [n[0] for n in data["nodes"]]
+    assert names[data["focus"]] == "helper"
+    assert any(names[s] == "run" and names[d] == "helper" for s, d, *_ in data["edges"])
+
+
+def test_view_escapes_script_end_in_data(graph):
+    graph.defs["app.service.helper"].signature = "def helper() -> '</script>'"
+    page = view.render(graph, "app.service.helper", Path("/x"))
+    assert page.count("</script>") == 2
+
+
+def test_agent_instructions_print_without_an_index(tmp_path, capsys):
+    assert cli.main(["--root", str(tmp_path), "agent-instructions"]) == 0
+    assert "codegraph tests-for NAME" in capsys.readouterr().out
+    assert not (tmp_path / ".codegraph").exists()

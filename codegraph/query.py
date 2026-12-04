@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import deque
 
-from .indexer import Def, Index
+from .indexer import Def, Index, is_test_file
 
 CALL_KINDS = {"calls", "dispatch", "constructs"}
 WALK_KINDS = CALL_KINDS | {"references"}
@@ -81,8 +81,8 @@ class Graph:
         if err:
             return err
         es = [e for e in self.inc.get(did, []) if e.kind in kinds or e.kind == "references"]
-        prod = [e for e in es if not self.defs[e.src].file.startswith("tests/")]
-        tests = [e for e in es if self.defs[e.src].file.startswith("tests/")]
+        prod = [e for e in es if not is_test_file(self.defs[e.src].file)]
+        tests = [e for e in es if is_test_file(self.defs[e.src].file)]
         shown = prod + (tests if include_tests else [])
         head = (f"{self.short(did)} ({self.loc(did)}): {len(prod)} production caller(s), "
                 f"{len(tests)} in tests" + ("" if include_tests else " (hidden; --tests to list)"))
@@ -137,7 +137,7 @@ class Graph:
             return err
         seen = self._reverse_walk(did, depth)
         seen.pop(did)
-        prod = {k: v for k, v in seen.items() if not self.defs[k].file.startswith("tests/")}
+        prod = {k: v for k, v in seen.items() if not is_test_file(self.defs[k].file)}
         tests = sorted(k for k in seen if self.defs[k].is_test and self.defs[k].kind != "class")
         routes = sorted(k for k in prod if self.defs[k].route)
         files = sorted({self.defs[k].file for k in prod})

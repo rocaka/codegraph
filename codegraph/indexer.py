@@ -21,9 +21,31 @@ import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-INDEX_VERSION = 1
-SCAN_DIRS = ("src", "tests", "scripts")
-SKIP_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "graphify-out", ".codegraph"}
+INDEX_VERSION = 2
+SKIP_PARTS = {"venv", "env", "node_modules", "__pycache__", "site-packages", "build", "dist",
+              "graphify-out", "migrations"}
+
+
+def is_test_file(rel: str) -> bool:
+    """tests/x.py, pkg/tests/x.py, test_x.py, x_test.py and conftest.py count as tests."""
+    parts = rel.split("/")
+    name = parts[-1]
+    return (any(p in ("tests", "test") for p in parts[:-1]) or name.startswith("test_")
+            or name.endswith("_test.py") or name == "conftest.py")
+
+
+def configured_paths(root: Path) -> list[str] | None:
+    """[tool.codegraph] paths = [...] in pyproject.toml, if set."""
+    py = root / "pyproject.toml"
+    if not py.is_file():
+        return None
+    import tomllib
+    try:
+        cfg = tomllib.loads(py.read_text()).get("tool", {}).get("codegraph", {})
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return None
+    paths = cfg.get("paths")
+    return [str(x) for x in paths] if isinstance(paths, list) and paths else None
 
 
 @dataclass
@@ -370,7 +392,7 @@ class _FileScan(ast.NodeVisitor):
         self.calls.append({"owner": owner, "func": node.func, "line": node.lineno})
         f = node.func
         if (isinstance(f, ast.Attribute) and f.attr in {"get", "post", "put", "delete", "patch"}
-                and node.args and self.rel.startswith("tests/")):
+                and node.args and is_test_file(self.rel)):
             pat = _url_pattern(node.args[0])
             if pat:
                 self.http_calls.append({"owner": owner, "method": f.attr.upper(), "pattern": pat,
@@ -404,17 +426,37 @@ class Index:
         return ix
 
 
-def _iter_files(root: Path):
-    for top in SCAN_DIRS:
-        base = root / top
-        if not base.is_dir():
+def _skip_dir(d: Path) -> bool:
+    return d.name.startswith(".") or d.name in SKIP_PARTS or (d / "pyvenv.cfg").exists()
+
+
+def _iter_files(root: Path, paths: list[str] | None = None):
+    """Every .py file under the given paths (default: the whole root), skipping
+    hidden folders, virtualenvs, build output and caches."""
+    import os
+    root = root.resolve()
+    tops = [root / x for x in paths] if paths else [root]
+    seen = set()
+    for top in tops:
+        if top.is_file() and top.suffix == ".py":
+            if top not in seen:
+                seen.add(top)
+                yield top
             continue
-        for p in sorted(base.rglob("*.py")):
-            if not SKIP_PARTS.intersection(p.relative_to(root).parts):
-                yield p
+        if not top.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(top):
+            here = Path(dirpath)
+            dirnames[:] = sorted(n for n in dirnames if not _skip_dir(here / n))
+            for f in sorted(filenames):
+                if f.endswith(".py"):
+                    p = here / f
+                    if p not in seen:
+                        seen.add(p)
+                        yield p
 
 
-def build(root: Path, cache_path: Path | None = None) -> Index:
+def build(root: Path, cache_path: Path | None = None, paths: list[str] | None = None) -> Index:
     root = root.resolve()
     cache: dict = {}
     if cache_path and cache_path.exists():
@@ -424,7 +466,7 @@ def build(root: Path, cache_path: Path | None = None) -> Index:
             cache = {}
     scans: list[_FileScan] = []
     new_cache: dict = {}
-    for p in _iter_files(root):
+    for p in _iter_files(root, paths):
         rel = p.relative_to(root)
         raw = p.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
@@ -554,12 +596,12 @@ def _resolve(root: Path, scans: list[_FileScan]) -> Index:
     def visible(owner: str, target: str) -> bool:
         """Test doubles only stand in for calls made from their own file."""
         tf = raw_defs[target][0]["file"]
-        if not tf.startswith("tests/"):
+        if not is_test_file(tf):
             return True
         of = raw_defs[owner][0]["file"] if owner in raw_defs else ""
         return of == tf
 
-    state_map = {k: (t, o, sc) for sc in scans if not sc.rel.startswith("tests/")
+    state_map = {k: (t, o, sc) for sc in scans if not is_test_file(sc.rel)
                  for k, (t, o) in sc.state_assigns.items()}
 
     # type resolution: type names -> class ids
@@ -807,7 +849,7 @@ def _resolve(root: Path, scans: list[_FileScan]) -> Index:
         ix.defs[did] = Def(
             id=did, name=d["name"], kind=d["kind"], file=d["file"], line=d["line"], end=d["end"],
             parent=d["parent"], module=d["module"],
-            is_test=d["file"].startswith("tests/") and (d["name"].startswith("test") or d["kind"] == "class"),
+            is_test=is_test_file(d["file"]) and (d["name"].startswith("test") or d["kind"] == "class"),
             is_protocol=did in protocols, bases=class_bases.get(did, []),
             methods=d.get("methods", []), route=d.get("route"), signature=d["signature"],
         )
